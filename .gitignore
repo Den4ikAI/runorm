@@ -1,0 +1,87 @@
+
+build/
+/data
+#     `data/` симлинк не ловит — он для git не каталог, и в status
+dist/
+docs/
+docs/EXPERIMENTS.md
+docs/live-bench.md
+docs/STATE.md
+*.egg-info/
+.ipynb_checkpoints/
+/models
+models/case_clf_smoke/
+NOTICE
+*.pyc
+__pycache__/
+/runs
+runs/demo_requests.jsonl
+#     src/runorm/data/ — словари, которые едут в колесо и обязаны
+tools/ablate.py
+tools/align_translit.py
+tools/augment_spellings.py
+tools/balance_reader_dataset.py
+tools/bench_runorm_v1.py
+tools/build_abbr_dataset.py
+tools/build_abbr_dataset_v2.py
+tools/build_case_dataset_from_synth.py
+tools/build_classifier_dataset.py
+tools/build_ipa_pairs.py
+tools/build_latin_dict.py
+tools/build_live_corpus.py
+tools/build_mix.py
+tools/build_quality_sample.py
+tools/build_read_dataset.py
+tools/build_reader_gold.py
+tools/build_reading_dataset.py
+tools/build_translit_pairs.py
+tools/calibrate_read.py
+tools/check_read_cases.py
+tools/compare_clf.py
+tools/compare_reader_live.py
+tools/compare_readers.py
+tools/convert_google_tn.py
+tools/eval_bi_hybrid.py
+tools/eval_classifier_strata.py
+tools/eval_context_rules.py
+tools/eval_detector.py
+tools/eval_gtn_bench.py
+tools/eval_read_head.py
+tools/eval_rival.py
+tools/export_onnx.py
+tools/fit_ipa_table.py
+tools/gen_case_drill.py
+tools/gen_read_drill.py
+tools/ipa_to_ru.py
+tools/make_holdout.py
+tools/mine_english_readings.py
+tools/mine_legacy_replaces.py
+tools/mine_spoken_text.py
+tools/mine_wild.py
+tools/mix_clf_with_synth.py
+tools/probe_reading_styles.py
+tools/read_via_ipa.py
+tools/rekey_annotations.py
+tools/sample_live.py
+tools/train_abbr_biencoder.py
+tools/train_abbr_reader.py
+tools/train_abbr_scorer.py
+tools/train_classifier.py
+tools/train_ctc_translit.py
+tools/train_joint.py
+tools/train_read.py
+tools/train_tag_translit.py
+tools/validate_numword.py
+tools/validate_synth.py
+tools/wiki_pages.py
+tools/zeroshot_abbr_scoring.py
+tools/zeroshot_mlm_scoring.py
+/.venv
+wandb/
+#     висело «?? data».
+# гигабайт). Два уточнения, оба стоили времени:
+# дампы прогонов метрик
+#   * и БЕЗ слеша на конце: в worktree это симлинки на общий каталог, а
+# Корневые data/ и models/ и .venv — рабочие каталоги (десятки
+#     лежать в репозитории;
+#   * шаблоны ЗАКРЕПЛЕНЫ за корнем, иначе `data/` ловит и
