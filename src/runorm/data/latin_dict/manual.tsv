@@ -1,0 +1,140 @@
+# ручной словарь: частотные бренды и аббревиатуры (приоритет над автоматическим)
+# canon	display	reading
+wifi	Wi-Fi	вай-фай
+wifi	WiFi	вай-фай
+email	e-mail	имейл
+youtube	YouTube	ютуб
+google	Google	гугл
+yandex	Yandex	яндекс
+telegram	Telegram	телеграм
+whatsapp	WhatsApp	вотсап
+instagram	Instagram	инстаграм
+facebook	Facebook	фейсбук
+tiktok	TikTok	тикток
+windows	Windows	виндоус
+android	Android	андроид
+iphone	iPhone	айфон
+ipad	iPad	айпад
+macbook	MacBook	макбук
+airpods	AirPods	эйрподс
+samsung	Samsung	самсунг
+xiaomi	Xiaomi	сяоми
+huawei	Huawei	хуавей
+playstation	PlayStation	плейстейшен
+xbox	Xbox	иксбокс
+nintendo	Nintendo	нинтендо
+netflix	Netflix	нетфликс
+spotify	Spotify	спотифай
+zoom	Zoom	зум
+skype	Skype	скайп
+viber	Viber	вайбер
+chatgpt	ChatGPT	чатджипити
+openai	OpenAI	оупенэйай
+github	GitHub	гитхаб
+python	Python	пайтон
+javascript	JavaScript	джаваскрипт
+linux	Linux	линукс
+ubuntu	Ubuntu	убунту
+nvidia	NVIDIA	нвидиа
+intel	Intel	интел
+amd	AMD	эй эм ди
+bluetooth	Bluetooth	блютус
+wildberries	Wildberries	вайлдберриз
+ozon	Ozon	озон
+avito	Avito	авито
+sberbank	Sberbank	сбербанк
+tinkoff	Tinkoff	тинькофф
+bitcoin	Bitcoin	биткоин
+ethereum	Ethereum	эфириум
+tesla	Tesla	тесла
+toyota	Toyota	тойота
+mercedes	Mercedes	мерседес
+volkswagen	Volkswagen	фольксваген
+hyundai	Hyundai	хёндай
+peugeot	Peugeot	пежо
+renault	Renault	рено
+# Слова и аббревиатуры, которые побуквенно читать нельзя. Нужны потому,
+# что автоматический словарь отдавал тут транслитерацию («vs» -> «вс»,
+# «Dr» -> «др»), а она выброшена как нечитаемая: см. _is_reading.
+vs	vs	версус
+note	Note	ноут
+dr	Dr	доктор
+mrs	Mrs	миссис
+jr	Jr	джуниор
+nr	Nr	номер
+mk	Mk	марк
+phd	PhD	пи эйч ди
+xls	xls	эксель
+xlsx	xlsx	эксель
+# Нативизированные аббревиатуры: в русском их читают русскими именами
+# букв, а не английскими. «BMW» — «бэ эм вэ», но не «би эм дабл-ю».
+bmw	BMW	бэ эм вэ
+bdsm	BDSM	бэ дэ эс эм
+pdf	pdf	пэ дэ эф
+# Русские имена в транслите: автословарь english_ipa читает их как
+# английские («olga» -> «олга», «ivan» -> «айвен»), а тэггер теряет
+# мягкий знак и ё. 22 из 50 частых имён читались неверно — вычитка книг.
+olga	Olga	ольга
+tanya	Tanya	таня
+katya	Katya	катя
+nastya	Nastya	настя
+igor	Igor	игорь
+sergey	Sergey	сергей
+sergei	Sergei	сергей
+mikhail	Mikhail	михаил
+yuri	Yuri	юрий
+yury	Yury	юрий
+yulia	Yulia	юлия
+yuliya	Yuliya	юлия
+artem	Artem	артём
+artyom	Artyom	артём
+grigory	Grigory	григорий
+grigoriy	Grigoriy	григорий
+lyubov	Lyubov	любовь
+elena	Elena	елена
+evgeny	Evgeny	евгений
+evgeniy	Evgeniy	евгений
+yevgeny	Yevgeny	евгений
+anastasia	Anastasia	анастасия
+anastasiya	Anastasiya	анастасия
+ivan	Ivan	иван
+daria	Daria	дарья
+darya	Darya	дарья
+natalia	Natalia	наталья
+natalya	Natalya	наталья
+anatoly	Anatoly	анатолий
+anatoliy	Anatoliy	анатолий
+leonid	Leonid	леонид
+arseny	Arseny	арсений
+arseniy	Arseniy	арсений
+tatyana	Tatyana	татьяна
+tatiana	Tatiana	татьяна
+dmitry	Dmitry	дмитрий
+dmitriy	Dmitriy	дмитрий
+dmitri	Dmitri	дмитрий
+alexey	Alexey	алексей
+aleksey	Aleksey	алексей
+alexei	Alexei	алексей
+andrey	Andrey	андрей
+andrei	Andrei	андрей
+nikolay	Nikolay	николай
+nikolai	Nikolai	николай
+pyotr	Pyotr	пётр
+fyodor	Fyodor	фёдор
+fedor	Fedor	фёдор
+semyon	Semyon	семён
+vyacheslav	Vyacheslav	вячеслав
+ksenia	Ksenia	ксения
+kseniya	Kseniya	ксения
+maria	Maria	мария
+mariya	Mariya	мария
+timofey	Timofey	тимофей
+gennady	Gennady	геннадий
+lyudmila	Lyudmila	людмила
+svetlana	Svetlana	светлана
+vanya	Vanya	ваня
+petya	Petya	петя
+kolya	Kolya	коля
+vasya	Vasya	вася
+zhenya	Zhenya	женя
+ilya	Ilya	илья
