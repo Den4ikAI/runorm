@@ -1,0 +1,5 @@
+# NOTICE — рабочий файл разработки, в дистрибутив не идёт.
+# setuptools кладёт его в sdist сам, по имени, даже когда он убран из
+# git и из license-files: для колеса хватает license-files, для sdist
+# нужна эта строка.
+exclude NOTICE
