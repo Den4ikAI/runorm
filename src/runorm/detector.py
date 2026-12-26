@@ -23,6 +23,13 @@ MONTHS_RX = "|".join(MONTHS)
 #: иначе в альтернацию попал бы любой регистр, а «8 МАРТА» капсом от
 #: «8 Марта» ничем по смыслу не отличается и ловится этой же веткой.
 MONTHS_CAP_RX = "|".join(f"[{m[0].upper()}{m[0]}]{m[1:]}" for m in MONTHS)
+#: Месяцы в именительном падеже с заглавной буквы — веб-даты вида
+#: «02 Сентябрь», «15 Октябрь 2024 года». Только с заглавной, чтобы не
+#: цеплять строчные существительные.
+MONTHS_NOM_CAP = {m: i + 1 for i, m in enumerate(
+    ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль",
+     "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"])}
+MONTHS_ALL_CAP_RX = MONTHS_CAP_RX + "|" + "|".join(MONTHS_NOM_CAP)
 #: день месяца: 1..31 без ведущих нулей сверх одного
 DAY_RX = r"0?[1-9]|[12]\d|3[01]"
 #: тире-разделитель диапазона (дефис, тире, длинное тире, минус U+2212)
@@ -41,7 +48,7 @@ ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
 # «3ий этаж». В сети так пишут постоянно, а в списке их не было: «2ой»
 # ловилось, «1ый» — нет, и запись уезжала в синтезатор как есть.
 ADORN = (r"(?:-?(?:й|я|е|ю|ого|его|ому|ему|ым|им|ом|ем|го|му|м|х|ми|ая|ое|ые"
-         r"|ый|ий|ой|ую|ых|ыми|ти|мя|ью|ух|ёх|и|у))")
+         r"|ый|ий|ой|ую|ых|ыми|ти|мя|ью|ух|ёх|та|и|у))")
 
 # Сложное слово с числом: «25-тонной», «3-литровый», «150-летие».
 # Число тут — часть слова, пишется слитно соединительной основой, поэтому
@@ -57,7 +64,19 @@ RE_CADJ = re.compile(
     r"(?P<cstem>[а-яё]{3,})")
 # то, что выглядит как стебель, но является наращением: «3-его», «5-ыми»
 ADORN_TAILS = frozenset("й я е ю ого его ому ему ым им ом ем го му м х ми "
-                        "ая ое ые ой ую ых их ыми ими ти мя ью ух ёх".split())
+                        "ая ое ые ой ую ых их ыми ими ти мя ью ух ёх та".split())
+
+#: Юникод-дроби: «½», «⅔», «¾», «5 ½», «11½». Без этого символы уходили
+#: в синтезатор нераскрытыми.
+UNICODE_FRACS = {
+    "½": (1, 2), "⅓": (1, 3), "⅔": (2, 3), "¼": (1, 4), "¾": (3, 4),
+    "⅕": (1, 5), "⅖": (2, 5), "⅗": (3, 5), "⅘": (4, 5),
+    "⅙": (1, 6), "⅚": (5, 6), "⅐": (1, 7), "⅛": (1, 8),
+    "⅜": (3, 8), "⅝": (5, 8), "⅞": (7, 8), "⅑": (1, 9), "⅒": (1, 10),
+}
+_UFRAC_CHARS = "".join(UNICODE_FRACS)
+RE_SHIFT_DET = re.compile(
+    r"график|вахт|смен|выходн|стат[аоы]|расписани|подработк", re.I)
 
 #: Знак умножения: «×» (U+00D7), латинская x и кириллическая х. Последняя —
 #: обычная буква, поэтому цифра обязательна с ОБЕИХ сторон: иначе «их», «2х»
@@ -312,7 +331,10 @@ PATTERNS = [
         r"|\(\d{3,5}\)[\s-]*\d{2,3}[\s-]*\d{2}[\s-]*\d{2}\b"
         # местный семизначный без кода города: «123-45-67». Форма 3-2-2 с
         # дефисами однозначна — ни диапазоном, ни датой она быть не может.
-        r"|(?<![\d–—-])\d{3}-\d{2}-\d{2}(?![\d–—-])")),
+        r"|(?<![\d–—-])\d{3}-\d{2}-\d{2}(?![\d–—-])"
+        # городской шестизначный «31-70-02»: только при маркере тел./факс
+        # слева (проверяется при захвате).
+        r"|(?<![\d–—-])\d{2}-\d{2}-\d{2}(?![\d–—-])")),
     # Код с разделителями: СНИЛС, ISBN, номер карты, артикул. Стоит сразу
     # за телефоном и раньше range/decimal/int: иначе «123-456-789 01»
     # растаскивалось на диапазон «456-789» и обрывки.
@@ -407,11 +429,31 @@ PATTERNS = [
     ("flight", re.compile(
         r"\b(?:[A-Z]{2,3}|[A-Z]\d)(?P<fsep>[-–— ])(?P<fnum>\d{1,4})\b")),
     ("version", re.compile(r"\b\d{1,4}(?:\.\d{1,4}){2,}\b")),
+    # Месяц и год точкой: «до 03.2028», «28.12.1934 — 8.1937». Стоит раньше
+    # decimal, иначе «03.2028» читается как «три целых две тысячи двадцать
+    # восемь десятитысячных».
+    ("month_year", re.compile(
+        r"(?<![\d.,])\b(?P<mym>0?[1-9]|1[0-2])\.(?P<myy>1[5-9]\d{2}|20\d{2}|21\d{2})\b(?!\.\d)")),
+    # Фармацевтическая фасовка после дозировки: «амброксол 30 мг №20» ->
+    # «двадцать штук в упаковке». Стоит раньше int/words.
+    ("pharma_pack", re.compile(r"№\s*(?P<ppn>\d{1,4})\b")),
+    # «2-комн. кв.» / «3-комн.»: сложное прилагательное с точкой (RE_CADJ
+    # требует полный корень без точки). «кв.» справа забираем в ту же
+    # сущность, чтобы падеж прилагательного и «квартиры» не расходился.
+    ("cadj_komn", re.compile(
+        r"\b(?P<ckn>[1-9]\d?)-комн\.(?P<ckv>\s+кв\.)?(?![а-яё])", re.I)),
+    # Сложные прилагательные с сокращённой единицей длины:
+    # «280-мм стволов», «3-нм чипы», «0,11-мкм техпроцесса».
+    ("cadj_unit", re.compile(
+        r"\b(?P<cun>\d{1,4}(?:[.,]\d{1,3})?)-(?P<cuu>мм|см|дм|км|мкм|нм)"
+        r"(?![а-яёA-Za-z])")),
     # «8/9 эт.» — этаж из этажности дома, а не дробь. Паттерн обязан идти
     # ПЕРЕД fraction: иначе «восемь девятых этаж».
     ("floor", re.compile(
         r"\b(?P<fl>\d{1,2})\s*/\s*(?P<tot>\d{1,3})\s*эт\.?(?![а-яё])")),
-    ("fraction", re.compile(r"\b(?P<fn>\d{1,4})/(?P<fd>\d{1,4})\b")),
+    ("ufrac", re.compile(
+        r"(?:(?<!\d)(?P<ufw>\d{1,5})\s?)?(?P<uf>[" + _UFRAC_CHARS + r"])")),
+    ("fraction", re.compile(r"\b(?P<fn>\d{1,4})/(?P<fd>\d{1,4})\b(?!/\d{4}\b)")),
     ("power", re.compile(
         r"\b(?P<pb>\d{1,6})\s*(?:\^|\*\*)\s*(?P<pe>\d{1,3})\b"
         r"|\b(?P<pb2>\d{1,6})(?P<sup>[\u2070\u00b9\u00b2\u00b3\u2074-\u2079]+)")),
@@ -440,9 +482,12 @@ PATTERNS = [
         r"(?P<dhb>[01]?\d|2[0-3])\.(?P<dmb>[0-5]\d)\b")),
     ("date_num", re.compile(
         r"\b(?P<d>0?[1-9]|[12]\d|3[01])\.(?P<mo>0?[1-9]|1[0-2])"
-        r"(?:\.(?P<y>\d{4}|\d{2}))?\b")),
+        r"(?:\.(?P<y>\d{4}|\d{2}))?\b"
+        # Дата через слэш с полным годом: «8/06/2012», «15/12/2024».
+        r"|\b(?P<sd>0?[1-9]|[12]\d|3[01])/(?P<smo>0?[1-9]|1[0-2])/"
+        r"(?P<sy>1[89]\d{2}|20\d{2})\b")),
     ("date_word", re.compile(
-        r"\b(?P<d>0?[1-9]|[12]\d|3[01])\s+(?P<mon>" + MONTHS_CAP_RX + r")"
+        r"\b(?P<d>0?[1-9]|[12]\d|3[01])\s+(?P<mon>" + MONTHS_ALL_CAP_RX + r")"
         r"(?:\s+(?P<y>[12]\d{3})(?:\s*(?:года|г\.))?)?")),
     ("time", re.compile(
         r"\b(?P<h>[01]?\d|2[0-3]):\s?(?P<m>[0-5]\d)(?::(?P<s>[0-5]\d))?\b"
@@ -474,7 +519,7 @@ PATTERNS = [
     ("range", re.compile(
         r"(?<!\d[\s\u00a0\u2009])"
         r"\b(?P<a>\d{1,6}(?:[.,]\d{1,3})?)(?:\s*[–—-]\s*|\u2212)"
-        r"(?P<b>\d{1,6}(?:[.,]\d{1,3})?)(?=\s|%|$|[.,!?)])")),
+        r"(?P<b>\d{1,6}(?:[.,]\d{1,3})?)(?=\s|%|$|[.,!?)×])")),
     # ВАЖНО: целая часть с разрядами. Без этого «2 870,15 ₽» давало
     # «2 восемьсот семьдесят рублей»: decimal стоит раньше int и
     # забирал «870,15», оставляя «2» непрочитанным.
@@ -484,6 +529,10 @@ PATTERNS = [
     # «8B» и читалось «ноль.Восемь b» — с точкой посреди фразы и
     # заглавной после неё, то есть порчей. Теперь дробь берётся
     # целиком, а буквенный хвост достаётся латинице отдельно.
+    # Дробная или пробельная сумма с «к/К» и знаком валюты: «2.5к$», «600 К₽».
+    # Стоит раньше decimal, иначе «2.5» заберёт дробь, оставив «к$».
+    ("money_k_cur", re.compile(
+        r"(?<![\w.,])(?P<mkcv>\d{1,5}(?:[.,]\d{1,2})?)\s?[кК](?P<mkcc>[₽$€£₴₸])")),
     ("decimal", re.compile(
         r"\b(?P<i>\d{1,3}(?:[\u0020\u2009\u00a0]\d{3})+|\d{1,9})"
         r"[.,](?P<f>\d{1,6})(?!\d)")),
@@ -526,6 +575,15 @@ PATTERNS = [
         # комментариев, пятая часть всех настоящих пропусков. Буквы
         # читаются по знакам, число числительным: «пэ эс три».
         r"|\b(?P<mcl>[A-Za-z]{2,4})(?P<mcd>\d{1,4})\b"
+        # Заглавная кириллическая аббревиатура/модель + цифры без дефиса:
+        # «ВВ2», «МН17», «АК47», «ТУ154», «СУ27», «ИЛ76». Только заглавные,
+        # чтобы не трогать ники вроде «Юзер1».
+        r"|(?<![А-Яа-яЁёA-Za-z])(?P<cmcl>[А-ЯЁ]{2,4})(?P<cmcd>\d{1,4})(?![а-яёА-ЯЁ\d])"
+        # Кириллическая модель с дефисом и одиночной строчной буквой после
+        # числа: «РУС-2с» -> «РУС-два эс». Без этого «2с» не ловилось.
+        r"|(?<=[А-ЯЁ]{2}-)(?P<rcdn>\d{1,3})(?P<rcdl>[а-яё])(?![а-яё\d])"
+        # Кириллическое «2д»/«3д» («в 3д» -> «три дэ», а не «3 дома»).
+        r"|(?<![\w])(?P<r3d>[23])д(?![а-яё\d])"
         # Обратный порядок с ОДНОЙ цифрой: «2TB», «8GB», «4GHz».
         # Правило моделей требует двух цифр («1080TI»), правило кодов —
         # одной буквы («4K»), и эти записи не ловились ни одним: в
@@ -539,8 +597,9 @@ PATTERNS = [
     # записи: «планка около 63к.» читалось «около 63 ка» — число не
     # разбиралось вовсе, а суффикс уходил в словарь сокращений. Запрет
     # точки остаётся только перед цифрой («63к.5» — не сумма).
-    ("money_sfx", re.compile(r"(?<![\w.,])(?P<msv>\d{1,7})(?P<msfx>к|руб|р)"
-                             r"(?![\w])(?!\.\d)")),
+    ("money_sfx", re.compile(
+        r"(?<![\w.,])(?P<msv>\d{1,3}(?:[ \u00a0\u2009]\d{3})+|\d{1,7})"
+        r"(?P<msfx>к|руб|р)(?![\w])(?!\.\d)")),
     # Третья альтернатива — число ВПЛОТНУЮ к буквенному хвосту: «5кг»,
     # «100руб», «5тыс». Границы слова между цифрой и буквой нет (оба
     # символа словесные), поэтому «\b\d+\b» такое число не находил
@@ -548,7 +607,7 @@ PATTERNS = [
     # словарь сокращений, а число уехало в синтез цифрой.
     # Хвост здесь только намечен; что он действительно единица,
     # проверяет обработчик — регекс списка единиц не знает.
-    ("int", re.compile(r"\b\d{1,3}(?:[   ]\d{3})+\b|\b\d+\b"
+    ("int", re.compile(r"\b\d{1,3}(?:[  \u00a0]\d{3})+\b(?!-[А-ЯЁA-Z]{2,})|\b\d+\b"
                        r"|\b\d+(?=[а-яёА-ЯЁ])")),
     # Одиночный «×» между числами, которые разобраны по отдельности
     # («6,8×10⁹/л»): сам знак читается «на». Стоит последним — всё, что
@@ -594,7 +653,7 @@ FLIGHT_TRIGGER = re.compile(r"\bрейс\w*\W{0,3}$|\bборт\w*\W{0,3}$")
 #: другую конструкцию («договор ОТ 1927 года» — это как раз год).
 ID_DOC_LEFT = re.compile(
     r"\b(?:заказ|чек|квитанци[яю]|талон|купон|ваучер|абонемент|договор|"
-    r"накладн(?:ая|ую)|путёвк[аиу]|бронь)\s*(?:№|#)?\s*$", re.I)
+    r"накладн(?:ая|ую)|путёвк[аиу]|бронь|домофон)\s*(?:№|#)?\s*$", re.I)
 
 #: Слово слева, при котором число ДИКТУЮТ по цифрам, а не называют: код,
 #: пин, индекс и прочие опознавательные строки. От списка в теле детектора
@@ -704,7 +763,8 @@ RE_KNIT_CTX = re.compile(
 RE_ELEC_CTX = re.compile(
     r"напряжен|\bток(?:а|у|е|ом|и|ов)?\b|автомат|шуруповёрт|шуруповерт|"
     r"зарядк|питани|аккумулятор|светильник|\bвольт|\bампер|розетк|"
-    r"\bреле\b|адаптер|блок\s+питания", re.I)
+    r"\bреле\b|адаптер|блок\s+питания|работа(?:ет)?\s+от\s+\d|"
+    r"\bсеть\s+\d|батаре", re.I)
 CTX_UNITS = (
     (re.compile(r"^\s*п\.(?![а-яё])"), "петля", RE_KNIT_CTX),
     (re.compile(r"^\s*р\.(?![а-яё])"), "ряд", RE_KNIT_CTX),
@@ -763,7 +823,7 @@ RE_CYR_LOWER_RIGHT = re.compile(r"\s+[а-яё]{3,}")
 
 RULER_PREFIXES = (
     "петр", "екатерин", "людовик", "александр", "николай", "иоанн",
-    "карл", "иван", "василий", "павел", "алексей", "борис", "елизавет",
+    "карл", "иван", "василий", "павел", "павл", "алексей", "борис", "елизавет",
     "мария", "анна", "виктори", "генрих", "филипп", "ксеркс", "дарий",
     "кир", "рамзес", "птолеме", "тутмос", "фридрих", "вильгельм",
     "георг", "эдуард", "ричард", "яков", "юстиниан", "константин",
@@ -772,7 +832,19 @@ RULER_PREFIXES = (
     "пий", "бенедикт", "франциск", "климент", "сигизмунд", "казимир",
     "стефан", "густав", "фердинанд", "леопольд", "максимилиан",
     "рудольф", "людвиг", "оттон", "хлодвиг", "эрик", "кнуд", "хакон",
+    "селим", "мурад", "баязет", "осман", "иосиф", "альфонс",
+    "иннокенти", "григори", "бонифаци", "урбан", "ярослав",
+    "святослав", "владимир", "мстислав", "дмитри",
 )
+RULER_EXACT = frozenset(("лев", "льва", "льву", "львом", "льве"))
+
+
+def is_ruler_token(ptok):
+    """True, если токен с заглавной буквы — имя правителя."""
+    if not (ptok[:1].isupper() and ptok[1:2].islower()):
+        return False
+    low = ptok.lower().replace("ё", "е")
+    return low.startswith(RULER_PREFIXES) or low in RULER_EXACT
 
 # Валюта ПЕРЕД числом. Рубль, гривна и тенге тут тоже бывают («IPO на
 # ₽20 млрд», «Объём торгов составил ₽180 млрд»): в таблице их не было, и
@@ -901,7 +973,14 @@ def detect(text):
     for etype, rx in PATTERNS:
         for m in rx.finditer(text):
             if etype == "phone":
-                claim(m, "phone", {"digits": m.group()})
+                raw_p = m.group()
+                # Шестизначный городской («31-70-02») — только при маркере
+                # телефона слева, иначе это может быть код или дата.
+                if re.fullmatch(r"\d{2}-\d{2}-\d{2}", raw_p):
+                    if not re.search(r"(?:тел\.|телефон\w*|факс\w*|звон\w*|номер\w*)\s*[:—–-]?\s*$",
+                                     text[max(0, m.start() - 24):m.start()], re.I):
+                        continue
+                claim(m, "phone", {"digits": raw_p})
             elif etype == "code_seg":
                 # Шапка кода попадает в сам match: «ISBN 978-5-389-07435-4»
                 # начинается с буквенного сегмента «ISBN», и слева от него
@@ -1054,6 +1133,11 @@ def detect(text):
                                         "hb": int(m.group(g[2])),
                                         "mb": int(m.group(g[3]))})
             elif etype == "date_num":
+                if m.group("sd") is not None:
+                    d, mo = int(m.group("sd")), int(m.group("smo"))
+                    y = m.group("sy")
+                    claim(m, "date", {"day": d, "month": mo, "year": int(y)})
+                    continue
                 d, mo = int(m.group("d")), int(m.group("mo"))
                 y = m.group("y")
                 data = {"day": d, "month": mo,
@@ -1069,7 +1153,17 @@ def detect(text):
                 # л молока». В живом тексте дробь с точкой обычное дело.
                 if not y and (RE_SCALE.match(text[m.end():])
                               or RE_CUR_AFTER.match(text[m.end():])
-                              or _unit_right(text[m.end():])):
+                              or (m.start() > 0 and text[m.start() - 1] in CUR_BEFORE)
+                              or _unit_right(text[m.end():])
+                              # «часа 1.5», «минут 2.5», «года 1.5»: слово
+                              # единицы/времени слева + ОДНА цифра после точки
+                              # — это дробь, а не дата («во второй половине
+                              # дня 12.11» остаётся датой: две цифры).
+                              or (len(m.group("mo")) == 1 and re.search(
+                                  r"\b(?:часа|часов|минут[аы]?|секунд[аы]?|"
+                                  r"дн[яей]|год[аов]?|лет|раз[а]?|недел[иь]|"
+                                  r"месяц(?:а|ев)|км|м|кг|л|см|мм|т|тыс\.?)\s+$",
+                                  text[max(0, m.start() - 20):m.start()], re.I))):
                     continue
                 # «5.12» без года — ещё и десятичная/версия
                 alts = [] if y else ["decimal", "version"]
@@ -1077,15 +1171,22 @@ def detect(text):
             elif etype == "date_word":
                 y = m.group("y")
                 mon = m.group("mon")
+                mon_num = MONTHS.get(mon.lower()) or MONTHS_NOM_CAP[mon]
+                is_nom_cap = mon in MONTHS_NOM_CAP
                 claim(m, "date", {"day": int(m.group("d")),
-                                  "month": MONTHS[mon.lower()],
+                                  "month": mon_num,
                                   "year": int(y) if y else None,
-                                  # Заглавный месяц — признак имени
-                                  # собственного («ул. 8 Марта»): день
-                                  # пишется с большой, месяц со строчной.
-                                  "proper": mon[0].isupper()})
+                                  # Заглавный месяц в род. п. — имя собственное
+                                  # («ул. 8 Марта»); веб-дата «02 Сентябрь» —
+                                  # обычная дата.
+                                  "proper": mon[0].isupper() and not is_nom_cap})
             elif etype == "time":
                 if m.group("h") is not None:
+                    # «при счете 15:15», «со счётом 12:10» — это счёт матча,
+                    # а не время: уступаем паттерну score ниже.
+                    if re.search(r"(?:при|со?)\s+сч[ёе]т\w*\s*$|сч[ёе]т\s*$",
+                                 text[max(0, m.start() - 20):m.start()], re.I):
+                        continue
                     ent = claim(m, "time", {"h": int(m.group("h")),
                                             "m": int(m.group("m")),
                                             "s": int(m.group("s")) if m.group("s") else None})
@@ -1118,6 +1219,18 @@ def detect(text):
                         and 1000 <= int(parts[2]) <= 2199):
                     claim(m, "date", {"day": int(parts[0]), "month": int(parts[1]),
                                       "year": int(parts[2])}, ["version"])
+                # dd.mm.yy с ведущими нулями в дне/месяце («09.01.13», «25.12.24»):
+                # версии ПО не пишут с ведущим нулём в обеих первых группах.
+                elif (len(parts) == 3
+                        and len(parts[0]) == 2 and len(parts[1]) == 2
+                        and len(parts[2]) == 2
+                        and (parts[0][0] == "0" or parts[1][0] == "0")
+                        and 1 <= int(parts[0]) <= 31
+                        and 1 <= int(parts[1]) <= 12):
+                    yy = int(parts[2])
+                    claim(m, "date", {"day": int(parts[0]), "month": int(parts[1]),
+                                      "year": (1900 if yy >= 50 else 2000) + yy},
+                          ["version"])
                 elif (len(parts) >= 3
                       and _dot_groups(m.group()) is not None):
                     # «12.000.000 рублей» — РАЗРЯДЫ, а не версия: точкой
@@ -1133,6 +1246,26 @@ def detect(text):
                         claim_rate_tail(ent)
                 else:
                     claim(m, "version", {"parts": parts})
+            elif etype == "month_year":
+                left_my = text[max(0, m.start() - 24):m.start()].lower()
+                # Месяц.год только при явном временном контексте слева:
+                # предлог («до 03.2028», «с 05.2021», «в 8.1937») или тире
+                # диапазона («28.12.1934 — 8.1937»). Иначе остаётся дробью.
+                if re.search(r"(?:\b(?:до|с|со|от|по|в|на|к|после|срок\w*|"
+                             r"годен|годна|годности|указан)\s*|[—–-]\s*)$",
+                             left_my):
+                    claim(m, "month_year", {"month": int(m.group("mym")),
+                                            "year": int(m.group("myy"))})
+            elif etype == "pharma_pack":
+                if re.search(r"(?:^|[\s\d])(?:мг|мкг|МЕ|г|мл)\.?\s+$",
+                             text[max(0, m.start() - 12):m.start()]):
+                    claim(m, "pharma_pack", {"n": int(m.group("ppn"))})
+            elif etype == "cadj_komn":
+                claim(m, "cadj_komn", {"n": int(m.group("ckn")),
+                                       "kv": bool(m.group("ckv"))})
+            elif etype == "cadj_unit":
+                claim(m, "cadj_unit", {"s": m.group("cun"),
+                                       "u": m.group("cuu")})
             elif etype == "power":
                 SUP = {"⁰": 0, "¹": 1, "²": 2, "³": 3, "⁴": 4,
                        "⁵": 5, "⁶": 6, "⁷": 7, "⁸": 8, "⁹": 9}
@@ -1141,11 +1274,32 @@ def detect(text):
                     exp = int("".join(str(SUP[c]) for c in m.group("sup")))
                 else:
                     base, exp = int(m.group("pb")), int(m.group("pe"))
-                claim(m, "power", {"base": base, "exp": exp})
+                ent = claim(m, "power", {"base": base, "exp": exp})
+                if ent:
+                    _attach_per(text, ent)
+                    ent.text = text[ent.start:ent.end]
             elif etype == "floor":
                 fl, tot = int(m.group("fl")), int(m.group("tot"))
                 if 1 <= fl <= tot <= 199:
                     claim(m, "floor", {"floor": fl, "total": tot})
+            elif etype == "ufrac":
+                fn, fd = UNICODE_FRACS[m.group("uf")]
+                ufw = m.group("ufw")
+                if ufw is not None:
+                    ent = claim(m, "ufrac", {"whole": int(ufw), "num": fn, "den": fd})
+                else:
+                    ent = claim(m, "fraction", {"num": fn, "den": fd})
+                if ent is not None:
+                    from .units import match_unit
+                    hit = match_unit(text[ent.end:ent.end + 14])
+                    if hit:
+                        lemma, length = hit
+                        length -= _sentence_dot(text, ent.end + length)
+                        ent.data["unit"] = lemma
+                        for i in range(ent.end, ent.end + length):
+                            taken[i] = True
+                        ent.end += length
+                        ent.text = text[ent.start:ent.end]
             elif etype == "fraction":
                 fn, fd = int(m.group("fn")), int(m.group("fd"))
                 # «2014/15», «1883/1884» — спортивный/учебный сезон, не дробь
@@ -1153,7 +1307,8 @@ def detect(text):
                     claim(m, "season", {"a": fn, "b": fd}, ["fraction"])
                     continue
                 alts = ["date"] if (1 <= fn <= 31 and 1 <= fd <= 12) else []
-                if fd >= 2 and fn <= 999 and fd <= 999:
+                shift_one = (fd == 1 and 1 <= fn <= 31 and RE_SHIFT_DET.search(text))
+                if (fd >= 2 or shift_one) and fn <= 999 and fd <= 999:
                     ent = claim(m, "fraction", {"num": fn, "den": fd}, alts)
                     # сокращённая единица после дроби: «1/2 ч. л.», «1/2 кг».
                     # Без этого «ч. л.» уходило в словарь сокращений по
@@ -1185,8 +1340,19 @@ def detect(text):
                 alts = []
                 if sa == ia and sb == ib:        # обе границы целые
                     data["a"], data["b"] = int(sa), int(sb)
-                    if 1000 <= data["a"] <= 2199 and (data["b"] > data["a"]
-                                                      or data["b"] < 100):
+                    # «упаковка №80 — 814 ₽»: номер фасовки перед длинным
+                    # тире с ценой — не диапазон, иначе валюта справа теряется.
+                    if (re.search(r"№\s*$", text[max(0, m.start() - 4):m.start()])
+                            and re.search(r"\s[—–]\s", m.group())):
+                        continue
+                    # «в 2006 — 7338»: год + длинное тире с пробелами + число
+                    # вне диапазона лет — это эллипсис («в 2006 году — 7338 штук»),
+                    # а не интервал; пусть оба числа разбираются порознь.
+                    if (1000 <= data["a"] <= 2199 and data["b"] > 2199
+                            and re.search(r"\s[—–]\s", m.group())):
+                        continue
+                    if 1000 <= data["a"] <= 2199 and (
+                            data["a"] < data["b"] <= 2199 or data["b"] < 100):
                         alts = ["years"]
                 ent = claim(m, "range", data, alts)
                 if ent:
@@ -1203,8 +1369,11 @@ def detect(text):
                 # только до 23, а «смена с 16:00 до 24:00» встречается.
                 # Признак времени — двузначная вторая половина при часах
                 # не больше 24 и без дробной части.
+                _score_left = bool(re.search(
+                    r"(?:при|со?)\s+сч[ёе]т\w*\s*$|сч[ёе]т\s*$",
+                    text[max(0, m.start() - 20):m.start()], re.I))
                 if (not frac and len(m.group("kb")) == 2
-                        and int(m.group("ka")) <= 24):
+                        and int(m.group("ka")) <= 24 and not _score_left):
                     continue
                 kind = ("ratio" if RE_RATIO_CTX.search(text) else
                         "score" if frac or RE_CHESS_CTX.search(text)
@@ -1246,6 +1415,18 @@ def detect(text):
                             # миллиметров тут взяться не могут.
                             and not match_unit(text[m.end():]))):
                     ent = claim(m, "int", {"value": _dg})
+                    if ent:
+                        _attach_tail(text, ent)
+                        claim_rate_tail(ent)
+                    continue
+                # «18,750 рублей»: запятая с РОВНО тремя цифрами перед
+                # валютой — разделитель тысяч (англоязычный/дореволюционный
+                # стиль), а не копейки: у копеек два знака.
+                if ("," in m.group() and len(m.group("f")) == 3
+                        and re.fullmatch(r"\d{1,3}", m.group("i"))
+                        and RE_CUR_AFTER.match(text[m.end():])):
+                    ent = claim(m, "int",
+                                {"value": int(m.group("i") + m.group("f"))})
                     if ent:
                         _attach_tail(text, ent)
                         claim_rate_tail(ent)
@@ -1325,41 +1506,36 @@ def detect(text):
                 ptok = ptok[-1] if ptok else ""
                 # только I/V/X: номерами монархов бывают именно они, а
                 # «Мария C. Иванова» — инициал, не «Мария сотая»
-                ruler = (m.group("r") in ("I", "V", "X")
-                         and ptok[:1].isupper() and ptok[1:2].islower()
-                         and ptok.lower().replace("ё", "е")
-                         .startswith(RULER_PREFIXES))
-                romanish = ("век" in nxt or "в." in nxt or "съезд" in nxt
-                            or "столет" in nxt or "тысячелет" in nxt
-                            # «в I полугодии», «во II полугодии»: отрезок
-                            # года нумеруют именно римскими, и одиночная
-                            # «I» тут номер, а не латинская буква
-                            or "полугод" in nxt
-                            or len(m.group("r")) > 1 or ruler
-                            # Сокращённая голова слева («гл. X», «разд.
-                            # II»): одиночная римская при ней — номер, а
-                            # не латиница. Без этого «гл. X» читалось
-                            # «главой Экс».
-                            or re.search(r"(?<![А-Яа-яЁё])"
-                                         r"(?:гл|разд|кн|вып|т)\.\s*$",
-                                         text[:m.start()], re.I)
-                            # Номер ПЕРЕД существительным, сам в начале
-                            # предложения: «I корпус обеспечивал тыл».
-                            # Начало обязательно: после слова-ярлыка та же
-                            # буква — маркировка, а не номер («Серия V
-                            # закрыта», «Модель X поступит в продажу»), и
-                            # различить их можно только позицией.
-                            # Только I/V/X: «C» и «M» — ещё и химический
-                            # символ, и инициал, а «витамин C в составе»
-                            # не «витамин сто».
-                            or (m.group("r") in ("I", "V", "X")
+                ruler = m.group("r") in ("I", "V", "X") and is_ruler_token(ptok)
+                # Двухбуквенные аббревиатуры, формально валидные как римские
+                # («CD», «DC», «XL», «CV», «MC», «MD», «CM»), в современном
+                # тексте без явного римского контекста — латинские аббревиатуры
+                # («старт CD» -> «си ди», а не «четырёхсот»).
+                # Буква в составе латинского дефисного имени («CR-V», «X-Trail»,
+                # «USB-C») — не римское число.
+                if (re.search(r"[A-Za-z]-$", text[:m.start()])
+                        or re.match(r"-[A-Za-z]", text[m.end():])):
+                    continue
+                r_raw = m.group("r")
+                has_roman_ctx = (
+                    "век" in nxt or "съезд" in nxt
+                    or bool(re.search(r"(?<![а-яё.])в\.|вв\.", nxt))
+                    or "столет" in nxt or "тысячелет" in nxt
+                    or "полугод" in nxt or "квартал" in nxt
+                    or bool(re.search(r"(?<![А-Яа-яЁё])(?:гл|разд|кн|вып|т)\.\s*$",
+                                      text[:m.start()], re.I))
+                    or any(w in ctx for w in
+                           ("век", "глава", "том", "часть", "съезд",
+                            "петр", "пётр", "екатерин", "людовик",
+                            "александр", "николай", "иоанн", "карл")))
+                if r_raw in ("CD", "DC", "XL", "CV", "MC", "MD", "CM") and not has_roman_ctx:
+                    continue
+                romanish = (has_roman_ctx
+                            or len(r_raw) > 1 or ruler
+                            or (r_raw in ("I", "V", "X")
                                 and RE_CYR_LOWER_RIGHT.match(text[m.end():])
                                 and re.search(r"(?:^|[.!?…»])\s*$",
-                                              text[:m.start()]))
-                            or any(w in ctx for w in
-                                   ("век", "глава", "том", "часть", "съезд",
-                                    "петр", "пётр", "екатерин", "людовик",
-                                    "александр", "николай", "иоанн", "карл")))
+                                              text[:m.start()])))
                 if romanish:
                     claim(m, "roman", {"value": v},
                           ["latin"] if len(m.group("r")) <= 2 else [])
@@ -1367,7 +1543,8 @@ def detect(text):
                 sign = (m.group("sg") or m.group("sg2")
                         or m.group("sg3") or m.group("sg4"))
                 claim(m, "sign", {"word": "звёздочка" if sign == "*" else
-                                  "плюс" if sign in "+±" else "минус"})
+                                  "плюс-минус" if sign == "±" else
+                                  "плюс" if sign == "+" else "минус"})
             elif etype == "code":
                 if m.group("dia"):
                     ent = claim(m, "diameter", {"value": int(m.group("dia"))})
@@ -1387,9 +1564,21 @@ def detect(text):
                 elif m.group("cdl"):
                     claim(m, "code", {"letter": m.group("cdl"),
                                       "num": int(m.group("cdn")), "order": "NL"})
+                elif m.group("rcdl"):
+                    claim(m, "code", {"letter": m.group("rcdl"),
+                                      "num": int(m.group("rcdn")),
+                                      "order": "NL"})
+                elif m.group("r3d"):
+                    claim(m, "code", {"letter": "Д",
+                                      "num": int(m.group("r3d")),
+                                      "order": "NL"})
                 elif m.group("mcl"):
                     claim(m, "code_abbr", {"letters": m.group("mcl"),
-                                           "num": int(m.group("mcd"))})
+                                           "num": int(m.group("mcd")),
+                                           "raw_num": m.group("mcd")})
+                elif m.group("cmcl"):
+                    claim(m, "code_cyr", {"letters": m.group("cmcl"),
+                                          "num": int(m.group("cmcd"))})
                 elif m.group("rcl"):
                     from .units import UNITS
                     # «2TB», «8GB», «4GHz»: латинская единица вплотную
@@ -1408,15 +1597,17 @@ def detect(text):
                                            "num": int(m.group("rcd")),
                                            "num_first": True})
                 else:
-                    # Строчная литера — только при ЛАТИНСКОМ ИМЕНИ слева
-                    # («GPT-4o», «iPhone 5s»). Без этой оговорки правило
-                    # забирает «5s» в значении «5 секунд» и всякое
-                    # «2b», которое числом не является.
-                    if not RE_MODEL_NAME_LEFT.search(
+                    # Строчная литера — при ЛАТИНСКОМ ИМЕНИ слева («GPT-4o»,
+                    # «iPhone 5s») либо в повседневных стандартах «2g»..«5g»,
+                    # «2d»/«3d», «2k»/«4k»/«8k».
+                    _n2, _l2 = m.group("cdn2"), m.group("cdl2")
+                    _std_std = ((_l2 in ("g", "d") and _n2 in ("2", "3", "4", "5"))
+                                or (_l2 == "k" and _n2 in ("2", "4", "8")))
+                    if not _std_std and not RE_MODEL_NAME_LEFT.search(
                             text[max(0, m.start() - 24):m.start()]):
                         continue
-                    claim(m, "code", {"letter": m.group("cdl2"),
-                                      "num": int(m.group("cdn2")),
+                    claim(m, "code", {"letter": _l2,
+                                      "num": int(_n2),
                                       "order": "NL"})
             elif etype == "url":
                 # Спан занимаем, чтобы до него не добрался никто из
@@ -1428,26 +1619,64 @@ def detect(text):
                     claim(m, "chess", {"sq": [(m.group("cs1"), m.group("cd1"))]
                                        + ([(m.group("cs2"), m.group("cd2"))]
                                           if m.group("cs2") else [])})
-            elif etype == "money_sfx":
-                v = int(m.group("msv"))
-                if m.group("msfx") == "к":
-                    claim(m, "scaled", {"value": v, "scale": "тыс",
-                                        "num_end": m.end("msv")})
+            elif etype == "money_k_cur":
+                raw_v = m.group("mkcv").replace(",", ".")
+                cur = CUR_BEFORE[m.group("mkcc")]
+                payload = {"currency": cur, "scale": "тыс",
+                           "num_end": m.end("mkcv")}
+                if "." in raw_v:
+                    payload["s"] = raw_v
                 else:
-                    claim(m, "money", {"value": v, "currency": "RUB",
-                                       "scale": None,
-                                       "num_end": m.end("msv")})
+                    payload["value"] = int(raw_v)
+                claim(m, "money", payload)
+            elif etype == "money_sfx":
+                v = int(re.sub(r"[\s\u00a0\u2009]", "", m.group("msv")))
+                if m.group("msfx") == "к":
+                    ent = claim(m, "scaled", {"value": v, "scale": "тыс",
+                                              "num_end": m.end("msv")})
+                    if ent:
+                        mc_after = re.match(r"\s*([₽₴₸$€£])", text[ent.end:])
+                        mc_pre = re.search(r"([₽₴₸$€£])\s?$", text[:ent.start])
+                        if mc_after:
+                            ent.etype = "money"
+                            ent.data["currency"] = CUR_BEFORE[mc_after.group(1)]
+                            for i in range(ent.end, ent.end + mc_after.end()):
+                                taken[i] = True
+                            ent.end += mc_after.end()
+                            ent.text = text[ent.start:ent.end]
+                        elif mc_pre:
+                            ent.etype = "money"
+                            ent.data["currency"] = CUR_BEFORE[mc_pre.group(1)]
+                            for i in range(mc_pre.start(1), ent.start):
+                                taken[i] = True
+                            ent.start = mc_pre.start(1)
+                            ent.text = text[ent.start:ent.end]
+                else:
+                    ent = claim(m, "money", {"value": v, "currency": "RUB",
+                                             "scale": None,
+                                             "num_end": m.end("msv")})
+                    if ent:
+                        _attach_per(text, ent)
+                        ent.text = text[ent.start:ent.end]
             elif etype == "int":
                 raw = m.group().strip()
+                # «наука2.0», «х1.5»: цифра после точки, если целая часть
+                # приклеена к слову слева и не была разобрана — не трогаем,
+                # иначе выходит порча «наука2.Ноль», «х1.Пять».
+                if re.search(r"[а-яёА-ЯЁA-Za-z]\d+\.$",
+                             text[max(0, m.start() - 12):m.start()]):
+                    continue
                 # Число вплотную к букве («5кг») берём ТОЛЬКО если хвост
-                # и правда единица, масштаб или валюта. Иначе это обрывок
-                # кода, опечатка или слипшиеся слова, и читать там нечего:
-                # отдать такое число рендереру значит получить «5мая» ->
-                # «пять мая» на ровном месте.
+                # и правда единица, масштаб или валюта (или «1971г.р.»).
                 if m.end() < len(text) and text[m.end()].isalpha():
                     from .units import match_compound, match_unit
                     _tail = text[m.end():m.end() + 14]
-                    if not (RE_SCALE.match(_tail) or RE_CUR_AFTER.match(_tail)
+                    _yr_glued = (len(raw) == 4 and raw.isdigit()
+                                 and 1000 <= int(raw) <= 2199
+                                 and bool(re.match(r"г\.(?:\s*[рв]\.)?(?![а-яё])",
+                                                   _tail, re.I)))
+                    if not (_yr_glued or RE_SCALE.match(_tail)
+                            or RE_CUR_AFTER.match(_tail)
                             or match_compound(_tail) or match_unit(_tail)):
                         continue
                 # «отель 4*» — категория звёзд, а не умножение. Но
@@ -1534,9 +1763,11 @@ def detect(text):
                         ent.data["doc_id"] = True
                     # контекст кода/пина/индекса: читать по цифрам
                     left_ctx = text[max(0, ent.start - 40):ent.start].lower()
-                    # Хвост карты или счёта: «заканчивается на 1234».
+                    # Хвост карты или счёта («заканчивается на 1234») и
+                    # короткий номер СМС («по СМС на номер 3116»).
                     if (len(ent.text) == 4 and ent.text.isdigit()
-                            and TAIL_DIGITS_LEFT.search(left_ctx)
+                            and (TAIL_DIGITS_LEFT.search(left_ctx)
+                                 or re.search(r"(?:смс|sms)\s+на\s+номер\s*$", left_ctx))
                             and not RE_YEAR_WORD_RIGHT.match(text[ent.end:])
                             and not RE_CUR_AFTER.match(text[ent.end:])
                             and not _unit_right(text[ent.end:])):
@@ -1663,6 +1894,51 @@ def _attach_range_tail(text, ent):
         ent.data["percent"] = True
         ent.end += RE_PERCENT.match(tail).end()
     else:
+        ms = RE_SCALE.match(tail)
+        if ms and not ent.data.get("years_tail"):
+            scale = ("тыс" if not ms.group(1) and not ms.group(2) else
+                     ms.group(1).lower() if ms.group(1) else
+                     {"тысяч": "тыс", "миллион": "млн", "миллиард": "млрд",
+                      "триллион": "трлн",
+                      "квадриллион": "квадрлн"}[ms.group(2).lower()])
+            ent.data["scale"] = scale
+            ent.end += ms.end() - _sentence_dot(text, ent.end + ms.end())
+            # Валюта ПЕРЕД или ПОСЛЕ масштаба в диапазоне: «$3–5 млрд»,
+            # «3–5 млн ₽».
+            mc_after = RE_CUR_AFTER.match(text[ent.end:ent.end + 14])
+            if mc_after:
+                w0 = mc_after.group(1).strip().lower().rstrip(".")
+                if w0.startswith("рубл"): w0 = "руб"
+                elif w0.startswith(("гривен", "гривн")): w0 = "грн"
+                elif w0.startswith("доллар"): w0 = "$"
+                elif w0 == "евро": w0 = "€"
+                elif w0 == "тенге": w0 = "₸"
+                ent.data["currency"] = {
+                    "₽": "RUB", "руб": "RUB", "р": "RUB", "грн": "UAH",
+                    "₴": "UAH", "₸": "KZT", "$": "USD", "€": "EUR",
+                    "£": "GBP", "usd": "USD", "eur": "EUR", "gbp": "GBP",
+                    "rub": "RUB", "uah": "UAH", "kzt": "KZT"}[w0]
+                ent.end += mc_after.end() - _sentence_dot(text, ent.end + mc_after.end())
+            else:
+                mc_pre = re.search(r"([₽₴₸$€£])\s?$", text[:ent.start])
+                if mc_pre:
+                    ent.data["currency"] = CUR_BEFORE[mc_pre.group(1)]
+                    ent.start = mc_pre.start(1)
+            ent.text = text[ent.start:ent.end]
+            return
+        # Знак валюты сразу после диапазона без масштаба: «90–95 ₽/$».
+        # Полные слова («90–95 рублей») не трогаем — они уже стоят в тексте.
+        mc_sym = re.match(r"^\s*([₽₴₸$€£]|руб\.|р\.|грн\.)(?![а-яё])", tail)
+        if mc_sym and not ent.data.get("years_tail"):
+            w0 = mc_sym.group(1).lower().rstrip(".")
+            ent.data["currency"] = {
+                "₽": "RUB", "руб": "RUB", "р": "RUB", "грн": "UAH",
+                "₴": "UAH", "₸": "KZT", "$": "USD", "€": "EUR",
+                "£": "GBP"}[w0]
+            ent.end += mc_sym.end() - _sentence_dot(text, ent.end + mc_sym.end())
+            _attach_per(text, ent)
+            ent.text = text[ent.start:ent.end]
+            return
         from .units import match_compound, match_unit
         hit = match_compound(tail) or match_unit(text[ent.end:ent.end + 12])
         if hit:
@@ -1680,6 +1956,7 @@ def _attach_range_tail(text, ent):
                 if "years" not in ent.alts:
                     ent.alts.append("years")
                 return
+            length -= _sentence_dot(text, ent.end + length)
             ent.data["unit"] = lemma
             ent.end += length
     ent.text = text[ent.start:ent.end]
@@ -1698,6 +1975,7 @@ def _attach_dims_unit(text, ent):
            or match_ctx_unit(text, text[ent.end:ent.end + 14]))
     if hit:
         lemma, length = hit
+        length -= _sentence_dot(text, ent.end + length)
         ent.data["unit"] = lemma
         ent.end += length
     ent.text = text[ent.start:ent.end]
@@ -1871,6 +2149,15 @@ def _attach_tail(text, ent):
             if lemma == "секунда" and nxt[:2] == "с." \
                     and RE_PAGE_CTX.search(text):
                 lemma = "страница"
+            # «Антология: 2 ч., 18 разделов, 960 с.», «16 ч. эпопеи»,
+            # «2 ч. романа», «Повесть делится на 2 ч.»: в книжном контексте
+            # «ч.» с точкой — ЧАСТЬ произведения, а не час.
+            if (lemma == "час" and nxt[:2] == "ч."
+                    and re.search(r"антологи|эпопе|роман|повест|монографи|"
+                                  r"собрани\w*\s+сочинени|раздел|\bтт\.", text, re.I)
+                    and not re.search(r"\bмин\.?|сек\.?|сутк|длит|продолж|"
+                                      r"чтени|аудио|запис", text, re.I)):
+                lemma = "часть"
             # «7 т. словаря», «с. 15 т. 8» — ТОМ, а не тонна. Единицей
             # меры тут отдавать нельзя: том — голова группы, он требует
             # либо порядкового числа («седьмой том»), либо назывного
@@ -1879,6 +2166,19 @@ def _attach_tail(text, ent):
             # вовсе: «т.» уходит словом, и его разбирают правила головы и
             # ярлыка. Признак — закрытый книжный список RE_VOLUME_CTX;
             # без него «480 т угля» остаётся тоннами.
+            # «В 3 т. — М.:», «в 2 т. / Автор»: библиографическая запись
+            # многотомника — «т.» тут ТОМ во множественном («в трёх томах»,
+            # «в двух томах»), а не тонна и не порядковый том. Стоит раньше
+            # RE_VOLUME_CTX, иначе «изд.» во фразе уводит «В 3 т.» в «третьем томе».
+            if (lemma == "тонна" and nxt[:2] == "т."
+                    and isinstance(v, int) and 2 <= v <= 99
+                    and re.search(r"\bв\s+$", text[max(0, ent.start - 6):ent.start], re.I)
+                    and re.match(r"\s*[—–/]", text[ent.end + length:])):
+                ent.data["num_end"] = ent.end
+                ent.end += length
+                ent.etype = "biblio_vols"
+                ent.text = text[ent.start:ent.end]
+                return
             if lemma == "тонна" and nxt.startswith("т") \
                     and nxt[1:2] in ("", ".") and RE_VOLUME_CTX.search(text):
                 return
@@ -1888,6 +2188,20 @@ def _attach_tail(text, ent):
             # тонн восемь»: «т.» съедалось мерой, и ярлыком работать уже
             # не могло. Контекста тут не требуем — запись однозначна.
             if lemma == "тонна" and RE_VOLUME_NUM.match(text[ent.end:]):
+                return
+            # «В документах 17 в.»: строчная «в.» с точкой при числе 1..21
+            # без электротехнического контекста — ВЕК, а не вольт (вольты
+            # пишут заглавной «В» без точки).
+            if (lemma == "вольт" and text[ent.end:ent.end + length].strip() == "в."
+                    and isinstance(v, int) and 1 <= v <= 21
+                    and not re.search(r"вольт|напряж|ток|батар|аккум|питан|"
+                                      r"розет|ватт|ампер", text, re.I)
+                    and not re.search(r"\d\s*[АВ](?!\w)", text)):
+                ent.data["num_end"] = ent.end
+                ent.data["century_arabic"] = True
+                ent.end += length
+                ent.etype = "century_arabic"
+                ent.text = text[ent.start:ent.end]
                 return
             ent.data["unit"] = lemma
             ent.data["scale"] = scale

@@ -87,7 +87,8 @@ def find_models(root=None, required=()):
     return None
 
 
-def ensure_models(root=None, required=(), allow_download=None, extra=()):
+def ensure_models(root=None, required=(), allow_download=None, extra=(),
+                  include_onnx=True, file_glob="*"):
     """Каталог с моделями; при отсутствии — скачать, если разрешено.
 
     Докачка по умолчанию включена, но требует и опубликованного
@@ -132,11 +133,11 @@ def ensure_models(root=None, required=(), allow_download=None, extra=()):
     names = [n for item in tuple(required) + tuple(extra)
              for n in _group(item)]
     # Графы ONNX лежат ОТДЕЛЬНЫМ каталогом `onnx/`, и под шаблон
-    # «<имя модели>/*» не подходят. Без них докачка молча приносила бы
-    # только torch-веса, пайплайн вставал бы на запасной путь и работал
-    # вдвое медленнее — без единой жалобы, потому что это законный
-    # режим. Поэтому каталог графов запрашиваем явно.
-    patterns = [f"{n}/*" for n in names] + ["onnx/*"]
+    # «<имя модели>/*» не подходят. Для `base` запрашиваем `onnx/*` явно;
+    # для `lite` (`include_onnx=False`) качаем только лёгкие `.npz` (~11 МБ).
+    patterns = [f"{n}/{file_glob}" for n in names]
+    if include_onnx:
+        patterns.append("onnx/*")
     snapshot_download(repo_id=HF_REPO, local_dir=str(dest),
                       allow_patterns=patterns)
     return dest

@@ -378,5 +378,5 @@ def tag_decode(logits, lens, labels):
             lab = labels[t]
             if lab != TAG_DELETE:
                 parts.append(lab)
-        out.append("".join(parts))
+        out.append("".join(parts).strip())
     return out

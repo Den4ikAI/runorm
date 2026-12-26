@@ -41,6 +41,8 @@ tools/compare_clf.py
 tools/compare_reader_live.py
 tools/compare_readers.py
 tools/convert_google_tn.py
+tools/distill_reader.py
+tools/distill_slot.py
 tools/eval_bi_hybrid.py
 tools/eval_classifier_strata.py
 tools/eval_context_rules.py
@@ -49,6 +51,8 @@ tools/eval_gtn_bench.py
 tools/eval_read_head.py
 tools/eval_rival.py
 tools/export_onnx.py
+tools/finetune_clf_focal.py
+tools/finetune_reader_focal.py
 tools/fit_ipa_table.py
 tools/gen_case_drill.py
 tools/gen_read_drill.py

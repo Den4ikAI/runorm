@@ -57,6 +57,7 @@ renault	Renault	рено
 # что автоматический словарь отдавал тут транслитерацию («vs» -> «вс»,
 # «Dr» -> «др»), а она выброшена как нечитаемая: см. _is_reading.
 vs	vs	версус
+euro	Euro	евро
 note	Note	ноут
 dr	Dr	доктор
 mrs	Mrs	миссис
@@ -138,3 +139,4 @@ kolya	Kolya	коля
 vasya	Vasya	вася
 zhenya	Zhenya	женя
 ilya	Ilya	илья
+airlines	Airlines	эрлайнз

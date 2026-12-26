@@ -319,8 +319,15 @@ def _money_word(n, forms, case, num_reading=""):
     """
     if forms[0] == forms[1] == forms[2]:
         return forms[0]
-    if case in ("nomn", "gent", "accs") or RE_SCALE_TAIL.search(num_reading):
+    if RE_SCALE_TAIL.search(num_reading):
+        return forms[2]
+    if case == "nomn":
         return pluralize(n, forms)
+    if case == "gent":
+        # 1/21/... -> ед. род. («меньше одного доллара», не «одного доллар»);
+        # 2+/11..14 -> мн. род. («от двух рублей», не «двух рубля»).
+        n100, n10 = abs(int(n)) % 100, abs(int(n)) % 10
+        return forms[1] if (n10 == 1 and n100 != 11) else forms[2]
     from .units import agree
     return agree(n, forms[0], case)
 
@@ -601,7 +608,8 @@ def render_slash_fraction(num, den, case="nomn"):
             d_r = ordinal(den, case=c, gender="femn")
         else:
             n_r = cardinal(num, case=c, gender="femn")
-            d_r = ordinal(den, case="gent", gender="femn", plural=True)
+            d_case = "gent" if c in ("nomn", "accs") else c
+            d_r = ordinal(den, case=d_case, gender="femn", plural=True)
         out.append(f"{n_r} {d_r}")
     for c in ("nomn", "gent", "datv", "accs", "ablt", "loct"):
         out.append(f"{cardinal(num, case=c)} дробь {cardinal(den)}")

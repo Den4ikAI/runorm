@@ -81,7 +81,8 @@ def test_models_actually_loaded():
         pytest.skip("весов нет — проверять нечего")
     rn = RUNorm(str(ROOT), ml=True)
     assert rn.models_dir is not None
-    assert rn.reader is not None, "читатель не загрузился"
+    assert rn.reader is not None or rn.reader_head_abbr_onnx is not None, \
+        "читатель не загрузился ни в torch, ни в ONNX"
     assert rn.clf is not None or rn.clf_onnx is not None, \
         "классификатор не загрузился ни в torch, ни в ONNX"
     # Кириллизатор любой из двух: тэггер (новый, идёт первым) или CTC
@@ -99,7 +100,7 @@ def test_models_found_via_env(monkeypatch, tmp_path):
     monkeypatch.setenv("RUNORM_MODELS", str(base))
     rn = RUNorm(str(tmp_path), ml=True)
     assert rn.models_dir == Path(str(base))
-    assert rn.reader is not None
+    assert rn.reader is not None or rn.reader_head_abbr_onnx is not None
 
 
 def test_head_shapes_match_labels():

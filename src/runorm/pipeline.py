@@ -94,7 +94,7 @@ ADORN_GRAMMAR = {
 # «5-и» — то же косвенное количественное, что «5-ти»: «к пяти годам»,
 # «из 5-и человек». Падежи те же.
 ADORN_CARD = {"ти": ("gent", "datv", "loct"), "и": ("gent", "datv", "loct"),
-              "ух": ("gent", "loct"),
+              "ух": ("gent", "loct"), "та": ("gent", "datv", "ablt", "loct"),
               "ёх": ("gent", "loct"), "мя": ("ablt",), "ью": ("ablt",)}
 # «дву-», а не «двух-»: закрытый список основ, где так сложилось
 DVU_STEMS = ("крат", "спал", "сторон", "значн", "язычн", "створ", "стволь",
@@ -108,8 +108,9 @@ COORD_CONJ = {"и", "или", "либо", "да"}
 #: члене группы, но относится к обоим — значит первое число тоже день
 #: месяца, а не количество.
 COORD_DATE_TAIL = re.compile(
-    r"\s*(?:,?\s*(?:и|или|либо)|\s*(?:по|до))\s+"
-    r"(?:0?[1-9]|[12]\d|3[01])" + DATE_TAIL.pattern)
+    r"\s*(?:,?\s*(?:и|или|либо)|\s*(?:по|до|на))\s+"
+    r"(?:0?[1-9]|[12]\d|3[01])"
+    r"(?:" + DATE_TAIL.pattern + r"|\s*числ(?:ом|е|у|о)\b)")
 
 #: Падеж, который предлог задаёт ДАТЕ. «между» в современном узусе
 #: только творительный («между первым и десятым»); родительный при нём
@@ -314,7 +315,7 @@ QUARTER_FORMS = {"nomn": "квартал", "gent": "квартала", "datv": "
 #: определение в родительном («за 9 мес. 2023 года», «в 1 кв. 2024 года»),
 #: а не второй член перечисления, которым его считала модель.
 PERIOD_LEFT = re.compile(
-    r"(?:мес|кв|квартал\w*|полугоди\w*|месяц\w*|недел\w*|сезон\w*)\.?\s*$",
+    r"(?:мес|кв|квартал\w*|полугоди\w*|месяц\w*|недел\w*|сезон\w*|изд)\.?\s*$",
     re.I)
 CENTURY_FORMS = {"nomn": ("век", "века"), "gent": ("века", "веков"),
                  "datv": ("веку", "векам"), "accs": ("век", "века"),
@@ -341,6 +342,10 @@ ROMAN_HEADS = {
     "степень", "разряд", "категория", "уровень", "симфония", "концерт",
     "раунд", "турнир", "спряжение", "склонение", "поколение",
 }
+#: Головы, которые сочетаются с римской цифрой ТОЛЬКО справа
+#: («VII Вселенский собор», «III Интернационал»), но НЕ слева
+#: («Соборы IX–XI веков» — там голова «веков» справа, а не «Соборы» слева).
+ROMAN_RIGHT_ONLY_HEADS = {"собор", "поход", "интернационал"}
 #: Сокращённая голова справа: падежа в ней не видно, берём у предлога.
 #: «ст.» сюда не входит: это и «статья», и «степень», и «станция» —
 #: род неизвестен, а значит и форма порядкового.
@@ -428,9 +433,16 @@ MULTI_ABBR = [
     # «И. о. директора» — но не инициалы «И. О. Иванов»: там дальше
     # фамилия с заглавной, а у должности — строчная буква. Регистр здесь
     # значащий, поэтому без re.I: с ним класс [а-яё] поймал бы и заглавную.
-    (re.compile(r"(?<![А-Яа-яЁё])[иИ]\.\s*о\.(?=\s*[а-яё])"),
+    # Строчное «и. о.» инициалами не бывает никогда («и. о. Захар Пилипенко»).
+    (re.compile(r"(?<![А-Яа-яЁё])и\.\s*о\.(?![а-яё])"),
+     "исполняющий обязанности", False),
+    (re.compile(r"(?<![А-Яа-яЁё])И\.\s*о\.(?=\s*[а-яё])"),
      "исполняющий обязанности", False),
     (re.compile(r"(?<![А-Яа-яЁё])см\.\s*также", re.I), "смотри также", False),
+    (re.compile(r"(?<![А-Яа-яЁё])цит\.\s+по(?=\s)", re.I), "цитируется по", False),
+    (re.compile(r"(?<![А-Яа-яЁё])прим\.\s*авт\.", re.I), "примечание автора", False),
+    (re.compile(r"(?<![А-Яа-яЁё])прим\.\s*ред\.", re.I), "примечание редактора", False),
+    (re.compile(r"(?<![А-Яа-яЁё])прим\.\s*пер\.", re.I), "примечание переводчика", False),
     (re.compile(r"(?<![А-Яа-яЁё])ст\.\s*м\.(?=\s*[А-ЯЁ])"),
      "станции метро", False),
     # координаты: только после числа, иначе «с. ш.» — это село и шоссе
@@ -474,8 +486,26 @@ MULTI_ABBR = [
     # «2019 г.в.» — год выпуска. Нужно число слева: иначе «г. в.» может
     # быть «город» плюс предлог. Без этой строки «в.» уходило в словарь
     # сокращений как «век»: «две тысячи девятнадцатый года века».
+    # «г. в.» -> «года выпуска»
     (re.compile(r"(?<![А-Яа-яЁё])г\.\s*в\.(?![а-яё])", re.I),
      "года выпуска", True),
+    # «1971г.р.» / «1971 г. р.» -> «года рождения»
+    (re.compile(r"(?<![А-Яа-яЁё])г\.\s*р\.(?![а-яё])", re.I),
+     "года рождения", True),
+    # Самостоятельные степени единиц без числа слева: «от 180 тыс. ₽ за м²».
+    # С числом («75 м²») уже заняты детектором и сюда не попадают.
+    (re.compile(r"(?<![А-Яа-яЁё])м²"), "квадратный метр", False),
+    (re.compile(r"(?<![А-Яа-яЁё])км²"), "квадратный километр", False),
+    (re.compile(r"(?<![А-Яа-яЁё])см²"), "квадратный сантиметр", False),
+    (re.compile(r"(?<![А-Яа-яЁё])мм²"), "квадратный миллиметр", False),
+    (re.compile(r"(?<![А-Яа-яЁё])м³"), "кубический метр", False),
+    (re.compile(r"(?<![А-Яа-яЁё])см³"), "кубический сантиметр", False),
+    # Знак деления «÷»: «54 ÷ 9» -> «пятьдесят четыре разделить на девять».
+    (re.compile(r"\s*÷\s*"), " разделить на ", False),
+    # Одиночный «×» между сущностями с единицами или степенями («22 п. × 30 р.»,
+    # «5 м × 10 см», «2⁴ × 2»): всё, что могло стать dims/times, уже занято
+    # детектором, а оставшийся « × » уезжал в TTS сырым символом.
+    (re.compile(r"(?<=\S)\s+×\s+(?=\S)"), " на ", False),
     # Знак равенства произносится: «7² = 49» -> «семь в квадрате равно
     # сорок девять». Раньше «=» служил только подсказкой («умножить на»)
     # и в тексте оставался как есть, то есть пропадал при синтезе.
@@ -489,8 +519,8 @@ MULTI_ABBR = [
 
 #: Число слева от координатного сокращения: «55 с.ш.», «55° с.ш.»
 RE_NUM_LEFT = re.compile(r"\d\s*[°'′\"″]?\s*$")
-#: «2016 г.в.» — год выпуска: смотрим ПОСЛЕ числа года
-RE_YEAR_MADE = re.compile(r"\s*г\.\s*в\.(?![а-яё])", re.I)
+#: «2016 г.в.» / «1971 г.р.» — год выпуска/рождения: смотрим ПОСЛЕ числа года
+RE_YEAR_MADE = re.compile(r"\s*г\.\s*[вр]\.(?![а-яё])", re.I)
 
 #: Несокращённое «год» справа от года. Его форма задаёт падеж числа
 #: ОДНОЗНАЧНО, поэтому у модели этот класс забран правилом.
@@ -631,7 +661,7 @@ RE_CYR_ONLY = re.compile(r"[А-ЯЁа-яё]+")
 LABEL_KEYS = frozenset((
     "п", "пп", "ч", "ст", "кв", "д", "стр", "корп", "кор",
     "пом", "оф", "каб", "табл", "рис", "прил", "прим", "вып", "изд",
-    "ауд", "мкр", "влд", "с", "гл", "т",
+    "ауд", "мкр", "влд", "с", "гл", "т", "эт",
 ))
 #: Сокращения-классификаторы, при которых номер читается ПОРЯДКОВЫМ,
 #: согласованным с раскрытием: «гл. 39» -> «главы тридцать девятой».
@@ -715,12 +745,18 @@ RE_ADDR_CTX = re.compile(
 #: потому что «Перепишите таблицу со стр. 142 в тетрадь» адресных слов не
 #: содержит, а вот «Адрес стройки: ... стр. 2» книжных мог бы содержать
 #: случайно. Без контекста смысл выбирает читатель, как раньше.
+RE_LEGAL_CH_CTX = re.compile(
+    r"(?<![А-Яа-яЁё])ч\.\s*\d+(?:\.\d+)?\s+(?:закон|кодекс|указ|постановлен|"
+    r"договор|конституц|положени|приказ|регламент|правил|устав|конвенци|"
+    r"соглашени|стать|ст\.|пункт|п\.)", re.I)
 LABEL_CTX_LEMMA = {"стр": (("страница", RE_PAGE_CTX),
                            ("строение", RE_ADDR_CTX)),
                    # «с. 44 московского изд.» — страница, а не село:
                    # читатель выбирал по вероятности слова и давал «по
                    # селу сорок четыре».
-                   "с": (("страница", RE_PAGE_CTX),)}
+                   "с": (("страница", RE_PAGE_CTX),),
+                   # «из ч. 3 закона», «с ч. 2 кодекса» — часть, а не час.
+                   "ч": (("часть", RE_LEGAL_CH_CTX),)}
 
 
 def _ctx_lemma(k, text):
@@ -1184,6 +1220,12 @@ class RUNorm:
         # Узус расходится: в быту «минус пять градусов», в технике и
         # медицине шкалу называют. Знак «°» без буквы всегда «градус».
         "celsius_scale": True,
+        # Кириллические аббревиатуры («СНГ», «МВД», «УК РФ»):
+        #   "keep"     — оставлять как есть (по умолчанию);
+        #   "phonetic" — читать фонетически («эс эн гэ», «эм вэ дэ», «нато»);
+        #   "expand"   — раскрывать со склонением («Содружества Независимых
+        #                Государств», «Уголовного кодекса Российской Федерации»).
+        "acronyms": "keep",
     }
 
     #: Равноправные для инференса поколения весов, от нового к старому:
@@ -1200,6 +1242,9 @@ class RUNorm:
     #: против 7,6 мс на слово, — и берётся первым. CTC оставлен
     #: запасным: у людей уже лежат его веса, и пайплайн не должен
     #: разваливаться от того, что рядом нет нового файла.
+    MODELS = ("base", "lite")
+    LITE_CLF_DIRS = ("fast_clf", "lite")
+    LITE_READER_DIRS = ("fast_reader", "lite")
     TAG_DIRS = ("tag_translit",)
     CTC_DIRS = ("ctc_b_nodict", "ctc_b_dict", "ctc_translit_v2",
                 "ctc_s_nodict", "ctc_translit")
@@ -1220,14 +1265,33 @@ class RUNorm:
             return os.cpu_count() or 4
         return 4
 
+    @classmethod
+    def _resolve_model(cls, model=None, fast=False):
+        if model is None:
+            if fast:
+                return "lite"
+            env = os.environ.get("RUNORM_MODEL", "").strip().lower()
+            model = env or "base"
+        else:
+            model = str(model).strip().lower()
+            if model == "fast":
+                model = "lite"
+        if model not in cls.MODELS:
+            raise ValueError(
+                f"RUNorm: неизвестная модель {model!r}, "
+                f"ожидалось одно из: {', '.join(cls.MODELS)}")
+        return model
+
     def __init__(self, root=".", device="cpu", ml=True, onnx=True,
                  threads=None, policy=None, ort_pool=True,
-                 batch_slots=False):
+                 batch_slots=False, model=None, fast=False):
         # `root` — каталог разработки с `data/` и `models/` рядом. Для
         # установленного пакета его нет: словари берутся из самого
         # пакета (assets.data_file), веса — по цепочке поиска
         # (assets.find_models, RUNORM_MODELS и далее). Поэтому root
         # здесь не обязателен, а только ПЕРЕОПРЕДЕЛЯЕТ найденное.
+        self._root = root
+        self._ml = bool(ml)
         root = Path(root) if root is not None else None
         self.device = device
         self.threads = (self._default_threads() if threads is None
@@ -1251,9 +1315,16 @@ class RUNorm:
         self._label_cache = {}
         self._int_starts = frozenset()
         self._ent_cover = bytearray()
+        self.model = self._resolve_model(model=model, fast=fast)
+        self.fast = (self.model == "lite")
+        self.fast_clf = None
+        self.fast_reader = None
         self.clf = self.reader = self.tok_c = self.tok_r = None
         self.clf_onnx = None
         self.reader_onnx = None
+        self.reader_head_abbr_onnx = None
+        self.reader_head_read_onnx = None
+        self.torch = None
         self.read_head = None
         self.clf_has_read = False
         self.read_temp = 1.0        # температура калибровки головы чтения
@@ -1409,8 +1480,12 @@ class RUNorm:
         self.ctc = None
         self.tag = None
         self.tag_name = None
+        self._tag_lazy = False
         self.models_dir = None
-        if ml and self._ml_deps_ok():
+        if ml and self.model == "lite":
+            self._load_lite_models(root)
+            self._tag_lazy = self.models_dir is not None
+        elif ml and self._ml_deps_ok():
             base = self._models_dir(root)
             if base is not None:
                 self.models_dir = base
@@ -1464,22 +1539,86 @@ class RUNorm:
             so.intra_op_num_threads = self.threads
         return so
 
-    def _ml_deps_ok(self):
-        """Есть ли torch с transformers. Проверяется ДО поиска весов.
+    def _load_lite_models(self, root):
+        """Загружает лёгкие дистиллированные pure-NumPy INT8-модели `lite` (~11 МБ).
 
-        Порядок важен для сообщения: тому, кто поставил просто
-        `runorm`, нечего делать с найденными весами, и совет «укажите
-        RUNORM_MODELS» отправил бы его по ложному следу.
+        Не требует ни torch, ни transformers, ни onnxruntime — только numpy.
         """
         import warnings
+        from . import assets
+
+        try:
+            from .fast_nets import NumpyReaderNet, NumpySlotNet
+        except ImportError as exc:
+            warnings.warn(
+                f"RUNorm: запрошена модель lite, но нет numpy ({exc}). "
+                f"Поставьте «pip install 'runorm[lite]'» либо вызывайте "
+                f"RUNorm(ml=False). Продолжаю на одних правилах.",
+                stacklevel=3)
+            return
+
+        env_fc = os.environ.get("RUNORM_FAST_CLF")
+        env_fr = os.environ.get("RUNORM_FAST_READER")
+
+        base = assets.find_models(
+            root, required=(self.LITE_CLF_DIRS, self.LITE_READER_DIRS))
+        if base is None and not (env_fc and env_fr):
+            try:
+                base = assets.ensure_models(
+                    root,
+                    required=(self.LITE_CLF_DIRS, self.LITE_READER_DIRS),
+                    include_onnx=False,
+                    file_glob="*.npz")
+            except FileNotFoundError as exc:
+                warnings.warn(
+                    f"{exc}\nRUNorm (lite) продолжает на одних правилах "
+                    f"(ml=False даёт то же самое без этого предупреждения).",
+                    stacklevel=3)
+                base = None
+        self.models_dir = base
+
+        def _pick(env_val, candidates):
+            if env_val:
+                p = Path(env_val)
+                return p if p.is_file() else None
+            if base is None:
+                return None
+            for rel in candidates:
+                p = base / rel
+                if p.is_file():
+                    return p
+            return None
+
+        fc_path = _pick(env_fc, ("fast_clf/fast_clf.npz",
+                                 "lite/fast_clf.npz", "lite/clf.npz"))
+        if fc_path is not None:
+            self.fast_clf = NumpySlotNet(fc_path)
+
+        fr_path = _pick(env_fr, ("fast_reader/fast_reader.npz",
+                                 "lite/fast_reader.npz", "lite/reader.npz"))
+        if fr_path is not None:
+            self.fast_reader = NumpyReaderNet(fr_path)
+
+    _load_fast_models = _load_lite_models
+
+    def _ml_deps_ok(self):
+        """Есть ли onnxruntime+numpy (основной путь) или torch+transformers (запасной)."""
+        import warnings
+        try:
+            import numpy  # noqa: F401
+            import onnxruntime  # noqa: F401
+            return True
+        except ImportError:
+            pass
         try:
             from .nets import NumClassifier  # noqa: F401
             return True
         except ImportError as exc:
             warnings.warn(
                 f"RUNorm: запрошен ml=True, но нейросетевых зависимостей нет "
-                f"({exc}). Поставьте «pip install 'runorm[ml]'» или вызывайте "
-                f"RUNorm(ml=False). Продолжаю на одних правилах.",
+                f"({exc}). Поставьте «pip install 'runorm[onnx]'» (или "
+                f"«runorm[ml]») либо вызывайте RUNorm(ml=False). Продолжаю "
+                f"на одних правилах.",
                 stacklevel=3)
             return False
 
@@ -1526,41 +1665,27 @@ class RUNorm:
                           f"предупреждения).", stacklevel=3)
             return None
 
-    def _load_models(self, base):
-        import torch
-        from transformers import AutoTokenizer
+    def _ensure_torch(self):
+        """Ленивый импорт torch: нужен ТОЛЬКО если нет ONNX-графов."""
+        if self.torch is None:
+            import torch
+            try:
+                torch.set_num_threads(max(1, int(self.threads)))
+            except Exception:
+                pass
+            self.torch = torch
+        return self.torch
 
-        from .nets import NumClassifier, Reader
-        # ВАЖНО: ограничить и torch, а не только ONNX. По умолчанию torch
-        # берёт все ядра машины, и читатель на 64-ядерном хосте душил сам
-        # себя: при нескольких параллельных прогонах нагрузка уходила за
-        # 800 при 64 ядрах, то есть всё считалось на порядок медленнее.
-        # Препроцессор TTS не должен занимать машину целиком.
-        try:
-            torch.set_num_threads(max(1, int(self.threads)))
-        except Exception:
-            pass
-        self.torch = torch
-        # ONNX-путь для классификатора: тот же токенизатор, граф с 4 головами.
-        # Каталог можно подменить переменной окружения — по той же причине,
-        # что и у читателя (RUNORM_READER ниже) и даже более острой:
-        # models/onnx/classifier.int8.onnx — ОДИН общий файл, прод на CPU
-        # берёт именно его, и подсунуть туда кандидата ради замера значит
-        # поменять модель всем, кто работает в соседних worktree. Граф
-        # кандидата ищется ВНУТРИ его каталога (<dir>/onnx/
-        # classifier.int8.onnx) — ровно туда его кладёт export_onnx.py,
-        # см. models/case_clf_synth/onnx/.
+    def _load_models(self, base):
+        from .bpe import ByteBPE
+
+        # ------------------------------------------------- 1. Классификатор
         env_clf = os.environ.get("RUNORM_CLF")
         clf_dir = (Path(env_clf) if env_clf else
                    next((base / n for n in self.CLF_DIRS
-                         if (base / n / "model.pt").exists()), None))
+                         if (base / n / "tokenizer.json").exists()
+                         or (base / n / "model.pt").exists()), None))
         self.clf_dir = clf_dir
-        # Квантизация бьёт по пулингу ТОКЕНОВ ЧИСЛА сильнее, чем по
-        # [CLS]: вектор собирается из двух-трёх позиций, и ошибка не
-        # усредняется по всей строке. Замер на полном прогоне: int8
-        # стоит 55 строк (10716 -> 10661) ради 4% скорости (38,8 ->
-        # 40,4 строк/с). Поэтому у «num» берём fp32-граф, если он
-        # рядом; int8 остаётся для «cls», где он ничего не стоил.
         _odir = (clf_dir / "onnx") if env_clf else (base / "onnx")
         _arch = clf_dir / "arch.json" if clf_dir else None
         _pool_mode = (json.loads(_arch.read_text(encoding="utf-8")).get("pool")
@@ -1576,49 +1701,31 @@ class RUNorm:
                 self.np = np
                 self.clf_onnx = ort.InferenceSession(
                     str(onnx_path), so, providers=["CPUExecutionProvider"])
-                self.tok_c = AutoTokenizer.from_pretrained(clf_dir)
+                self.tok_c = ByteBPE(clf_dir)
             except Exception as exc:
-                # ГРОМКО. Молчаливый откат на torch стоил нам того, что
-                # прод «на ONNX» месяцами работал без ONNX: экспорт
-                # пулинга по токенам числа давал невалидный граф
-                # (CumSum по bool), сессия падала, а пайплайн спокойно
-                # продолжал на torch fp32 — вдвое медленнее и никому не
-                # сообщая. Ответы при этом те же, поэтому ни одна
-                # метрика качества этого не видела.
                 import warnings
                 warnings.warn(
                     f"RUNorm: граф {onnx_path} не загрузился ({exc}). "
                     f"Классификатор пойдёт через torch — это ВДВОЕ "
                     f"медленнее. Переэкспортируйте: python "
                     f"tools/export_onnx.py --clf {clf_dir} "
-                    f"--out {onnx_path.parent} --int8",
+                    f"--out {onnx_path.parent}",
                     stacklevel=3)
                 self.clf_onnx = None
         if clf_dir is not None and self.clf_onnx is None:
+            torch = self._ensure_torch()
+            from transformers import AutoTokenizer
+            from .nets import NumClassifier
             self.tok_c = AutoTokenizer.from_pretrained(clf_dir)
-            # Режим пулинга лежит рядом с весами: веса «num»-модели,
-            # загруженные в «cls»-модель, дают мусор БЕЗ единой ошибки —
-            # формы совпадают, падать нечему.
             _arch = clf_dir / "arch.json"
             _cfg = (json.loads(_arch.read_text(encoding="utf-8"))
                     if _arch.exists() else {})
             _pool = _cfg.get("pool", "cls")
-            # Лёгкие слои поверх бэкбона: их число лежит рядом с весами.
-            # Без него веса с прослойками не загрузятся вовсе (ключей
-            # `adapt.*` в модели нет), и это ХОРОШО — молча работать на
-            # половине чекпойнта хуже, чем упасть.
             _adapt = int(_cfg.get("adapt", 0))
-            # Пятая голова (способ чтения) — если чекпойнт совместный.
-            # Узнаём по labels.json РЯДОМ С ВЕСАМИ, а не по догадке:
-            # лишняя голова в модели молча останется необученной, а
-            # недостающая так же молча не загрузится из state_dict.
             _lab = clf_dir / "labels.json"
             _heads = (json.loads(_lab.read_text(encoding="utf-8"))
                       if _lab.exists() else None)
             self.clf_has_read = bool(_heads and "read" in _heads)
-            # Температура калибровки — рядом с весами, как и режим
-            # пулинга: она относится к ЭТИМ весам, а не к коду. Нет
-            # файла — работаем на единице, то есть как раньше.
             _cal = clf_dir / "calib.json"
             if _cal.exists():
                 self.read_temp = float(json.loads(
@@ -1631,67 +1738,72 @@ class RUNorm:
             self.clf.load_state_dict(torch.load(clf_dir / "model.pt",
                                                 weights_only=True, map_location="cpu"))
             self.clf.eval().to(self.device)
-        # Читателя можно подменить переменной окружения. Нужно для
-        # сравнения чекпоинтов: models/reader_prod — общий каталог,
-        # видимый другим агентам, и подсовывать туда кандидата, чтобы его
-        # померить, нельзя.
+
+        # ------------------------------------------------- 2. Читатель
         env_reader = os.environ.get("RUNORM_READER")
         d = Path(env_reader) if env_reader else next(
             (base / n for n in self.READER_DIRS
-             if (base / n / "model.pt").exists()), None)
+             if (base / n / "tokenizer.json").exists()
+             or (base / n / "model.pt").exists()), None)
         self.reader_dir = d
         if d is not None:
-            self.tok_r = AutoTokenizer.from_pretrained(d)
-            self.reader = Reader("deepvk/RuModernBERT-small", self.tok_r, 2,
-                                 cand_states=True, two_heads=True, two_stacks=True)
-            self.reader.load_state_dict(torch.load(d / "model.pt",
-                                                   weights_only=True, map_location="cpu"))
-            self.reader.eval().to(self.device)
-            # Бэкбон читателя — в ONNX, слои читателя остаются в torch.
-            # Бэкбон это 46 из 65 мс вызова, и ORT со слияниями даёт на нём
-            # 1,65x при расхождении 1,5e-3 (то есть тот же ответ); слои —
-            # 9 мс, их вынос не стоит маршрутизации по задаче в графе.
-            # Квантизацию тут НЕ берём: int8 ускоряет бэкбон ещё на 14%, но
-            # меняет 12 решений читателя из 78 на живом корпусе.
-            # Без общего пула второй граф ORT не ускоряет, а душит (17,9
-            # против 35,5 строк/с), поэтому при ort_pool=False читатель
-            # честно остаётся в torch — это быстрее, чем ONNX со своим пулом.
-            # Путь строится от каталога ВЕСОВ, а не от корня разработки:
-            # у установленного пакета корня нет, веса ищутся цепочкой
-            # (RUNORM_MODELS и далее), и граф читателя лежит рядом с
-            # графом классификатора — в том же найденном каталоге.
-            r_onnx = base / "onnx/reader_bb.onnx"
-            if self.prefer_onnx and self.ort_pool and r_onnx.exists():
+            _rodir = (d / "onnx") if env_reader else (base / "onnx")
+            r_bb = _rodir / "reader_bb.onnx"
+            r_ha = _rodir / "reader_head_abbr.onnx"
+            r_hr = _rodir / "reader_head_read.onnx"
+            # Полный ONNX-путь (zero torch, zero transformers): бэкбон +
+            # обе головы читателя + чистый питоновский ByteBPE.
+            if (self.prefer_onnx and r_bb.exists()
+                    and r_ha.exists() and r_hr.exists()):
                 try:
                     import numpy as np
                     import onnxruntime as ort
                     so = self._ort_options(ort)
                     self.np = np
+                    self.tok_r = ByteBPE(d)
                     self.reader_onnx = ort.InferenceSession(
-                        str(r_onnx), so, providers=["CPUExecutionProvider"])
-                    # torch-копию бэкбона отпускаем: 140 МБ весов, которые
-                    # после этого никто не читает. Остальной `Reader`
-                    # (pos, layers, score) жив — счёт идёт через него.
-                    self.reader.backbone = None
+                        str(r_bb), so, providers=["CPUExecutionProvider"])
+                    self.reader_head_abbr_onnx = ort.InferenceSession(
+                        str(r_ha), so, providers=["CPUExecutionProvider"])
+                    self.reader_head_read_onnx = ort.InferenceSession(
+                        str(r_hr), so, providers=["CPUExecutionProvider"])
                 except Exception:
                     self.reader_onnx = None
+                    self.reader_head_abbr_onnx = None
+                    self.reader_head_read_onnx = None
+            if self.reader_head_abbr_onnx is None:
+                torch = self._ensure_torch()
+                from transformers import AutoTokenizer
+                from .nets import Reader
+                self.tok_r = AutoTokenizer.from_pretrained(d)
+                self.reader = Reader("deepvk/RuModernBERT-small", self.tok_r, 2,
+                                     cand_states=True, two_heads=True, two_stacks=True)
+                self.reader.load_state_dict(torch.load(d / "model.pt",
+                                                       weights_only=True, map_location="cpu"))
+                self.reader.eval().to(self.device)
+                if self.prefer_onnx and self.ort_pool and r_bb.exists():
+                    try:
+                        import numpy as np
+                        import onnxruntime as ort
+                        so = self._ort_options(ort)
+                        self.np = np
+                        self.reader_onnx = ort.InferenceSession(
+                            str(r_bb), so, providers=["CPUExecutionProvider"])
+                        self.reader.backbone = None
+                    except Exception:
+                        self.reader_onnx = None
 
-        # Голова способа чтения. Отдельный чекпойнт и ВТОРОЙ проход
-        # бэкбона — цена, которую она пока платит за то, что её можно
-        # включить и выключить, не трогая прод-веса слотов. Если она
-        # себя оправдает, место ей в тех же четырёх головах, одним
-        # проходом. По умолчанию её нет, и это норма: пайплайн обязан
-        # работать на прежних порогах, иначе сравнить «с головой» и
-        # «без» нечем.
-        from . import read_head as _rh
-        try:
-            self.read_head = _rh.load(base, device=self.device,
-                                      threads=self.threads)
-        except Exception as exc:
-            import warnings
-            warnings.warn(f"RUNorm: голова чтения не загрузилась ({exc}); "
-                          f"способ чтения выбирают правила", stacklevel=3)
-            self.read_head = None
+        # ------------------------------------------------- 3. Голова чтения (опц.)
+        if os.environ.get("RUNORM_READ_HEAD") or (base / "read_head/model.pt").exists():
+            from . import read_head as _rh
+            try:
+                self.read_head = _rh.load(base, device=self.device,
+                                          threads=self.threads)
+            except Exception as exc:
+                import warnings
+                warnings.warn(f"RUNorm: голова чтения не загрузилась ({exc}); "
+                              f"способ чтения выбирают правила", stacklevel=3)
+                self.read_head = None
 
     def _read_choose(self, text, start, end, allowed, default=None):
         """Какой из РАЗРЕШЁННЫХ способов чтения выбрать в этом месте.
@@ -1727,28 +1839,40 @@ class RUNorm:
 
     # ------------------------------------------------------------- слоты
     def _load_tag(self, base):
-        """Тэггер-кириллизатор: метка чтения на каждую букву.
-
-        Стиль чтения ему не задаётся: обучение шло с заменой стиля на
-        «<U>», и модель выводит регистр из самих букв и заглавной. У
-        CTC стиль приходилось угадывать правилом (см. `_ctc_style`), и
-        правило это на многословном входе ошибалось.
-        """
+        """Тэггер-кириллизатор: ONNX (zero torch) с откатом на torch."""
         import json
+        from .bpe import tag_decode_np, tag_enc_with
 
         for name in self.TAG_DIRS:
             d = base / name
-            if not (d / "model.pt").exists():
+            if not (d / "labels.json").exists() or not (d / "arch.json").exists():
+                continue
+            labels = json.loads((d / "labels.json").read_text(encoding="utf-8"))
+            arch = json.loads((d / "arch.json").read_text(encoding="utf-8"))
+            idx = {c: i for i, c in enumerate(arch["in_vocab"])}
+            # 1) ONNX-путь: zero torch!
+            onnx_p = (d / "tag_translit.onnx"
+                      if (d / "tag_translit.onnx").exists()
+                      else base / "onnx/tag_translit.onnx")
+            if self.prefer_onnx and onnx_p.exists():
+                try:
+                    import numpy as np
+                    import onnxruntime as ort
+                    so = self._ort_options(ort)
+                    sess = ort.InferenceSession(
+                        str(onnx_p), so, providers=["CPUExecutionProvider"])
+                    self.tag = ("onnx", sess, tag_enc_with, tag_decode_np,
+                                np, idx, labels)
+                    self.tag_name = name
+                    return
+                except Exception:
+                    pass
+            # 2) Запасной torch-путь (в lite не тащим torch ради OOV латиницы)
+            if self.model == "lite" or not (d / "model.pt").exists():
                 continue
             try:
                 import torch
-
-                from .nets import TagTranslit, tag_decode, tag_enc_with
-                labels = json.loads((d / "labels.json").read_text(
-                    encoding="utf-8"))
-                arch = json.loads((d / "arch.json").read_text(
-                    encoding="utf-8"))
-                idx = {c: i for i, c in enumerate(arch["in_vocab"])}
+                from .nets import TagTranslit, tag_decode
                 m = TagTranslit(len(labels), d=arch["dim"],
                                 heads=arch["heads"], ffn=arch["ffn"],
                                 layers=arch["layers"],
@@ -1757,20 +1881,36 @@ class RUNorm:
                                              weights_only=True,
                                              map_location="cpu"))
                 m.eval()
-                self.tag = (m, tag_enc_with, tag_decode, torch, idx, labels)
+                self.tag = ("torch", m, tag_enc_with, tag_decode,
+                            torch, idx, labels)
                 self.tag_name = name
                 return
             except Exception:
                 continue
 
+    def _ensure_tag(self):
+        if self._tag_lazy and self.tag is None and self.models_dir is not None:
+            self._tag_lazy = False
+            try:
+                self._load_tag(self.models_dir)
+            except Exception:
+                pass
+        return self.tag is not None
+
     def _tag_read(self, word):
         if getattr(self, "tag", None) is None:
             return None
-        m, enc, dec, torch, idx, labels = self.tag
+        kind, m, enc, dec, mod, idx, labels = self.tag
         ids, case = enc(word, "U", idx)
-        X = torch.tensor([ids])
-        C = torch.tensor([case])
-        with torch.no_grad():
+        if kind == "onnx":
+            X = mod.array([ids], dtype=mod.int64)
+            C = mod.array([case], dtype=mod.int64)
+            logits = m.run(None, {"ids": X, "case": C})[0]
+            out = dec(logits, [len(ids)], labels)[0]
+            return out.strip() or None
+        X = mod.tensor([ids])
+        C = mod.tensor([case])
+        with mod.no_grad():
             out = dec(m(X, C), [len(ids)], labels)[0]
         return out.strip() or None
 
@@ -1859,7 +1999,7 @@ class RUNorm:
         поверх модели: «от 14 500 ₽» -> родительный, «с 3 пересадками» ->
         творительный. Предлог управляет однозначно, и модель тут только
         ошибается — она видела оба падежа в похожих контекстах."""
-        if self.clf is None and self.clf_onnx is None:
+        if self.clf is None and self.clf_onnx is None and self.fast_clf is None:
             # Без модели падеж решают ПРАВИЛА, а не умолчание. Раньше эта
             # ветка возвращала именительный немедленно, и ни таблица
             # предлогов, ни квазипредлоги меры, ни глагольное управление
@@ -1930,6 +2070,8 @@ class RUNorm:
         на позицию сущности в тексте, а здесь от текста остались только
         помеченные строки. Остаётся в `_slots`.
         """
+        if self.fast_clf is not None:
+            return self.fast_clf.predict_slots(marked)
         if self.clf_onnx is not None:
             enc = self.tok_c(marked, return_tensors="np", truncation=True,
                              max_length=64, padding=True)
@@ -2040,7 +2182,7 @@ class RUNorm:
         """
         if not self.batch_slots:
             return
-        if self.clf is None and self.clf_onnx is None:
+        if self.clf is None and self.clf_onnx is None and self.fast_clf is None:
             return
         seen, qs = set(), []
         for e in ents:
@@ -2056,15 +2198,16 @@ class RUNorm:
 
     # Предлоги, после которых падеж числа определён однозначно. «за»/«на»/«под»
     # и прочие двухпадежные сюда не входят: там решает смысл, а не форма.
-    PREP_HARD = {"от": "gent", "до": "gent", "из": "gent", "без": "gent",
+    PREP_HARD = {"от": "gent", "ото": "gent", "до": "gent", "из": "gent",
+                 "изо": "gent", "без": "gent", "безо": "gent",
                  "около": "gent", "свыше": "gent", "более": "gent",
                  "менее": "gent",
                  # «выше 100 ₽», «ниже -25 °C» — сравнение, родительный.
                  # Их в таблице не было, и падеж приходил от модели:
                  # «выше ста рублями».
                  "выше": "gent", "ниже": "gent",
-                 "с": None, "к": "datv", "по": None,
-                 "при": "loct", "о": "loct", "об": "loct"}
+                 "с": None, "со": None, "к": "datv", "ко": "datv", "по": None,
+                 "при": "loct", "о": "loct", "об": "loct", "обо": "loct"}
 
     #: Квазипредлоги, которые требуют родительного ТОЛЬКО при сумме или
     #: мере. «в размере 54» у брюк — размер одежды, и эталон держит там
@@ -2086,6 +2229,12 @@ class RUNorm:
         if not prev:
             return model_case
         pw = prev[-1].lower().strip("$€₽£¥(,")
+        if (_is_modifier(pw)
+                and not re.search(r"[,;:—–]\s*$", text[:start])
+                and self._ensure_morph()
+                and all(p.tag.number == "plur" for p in self._morph.parse(pw)
+                        if p.tag.POS in ("ADJF", "PRTF") and p.score >= 0.05)):
+            pw = self._gov_word(text, start) or pw
         if pw not in self.PREP_HARD:
             # Квазипредлог меры управляет так же жёстко, как предлог: «в
             # пределах двух процентов», «в размере пяти тысяч», «около
@@ -2117,9 +2266,18 @@ class RUNorm:
             # большинстве случаев — тогда, как и прежде, решает модель.
             pair = self.TWO_CASE_PREPS.get(pw)
             if pair and model_case == pair[1]:
-                right = self._cases_right(text, start)
+                right = self._cases_right(text, start, skip_adj=True)
                 if right and pair[1] not in right:
                     return pair[0]
+            elif pair and model_case not in pair and not re.match(
+                    r"\d+(?:[/-]|[а-яёА-ЯЁ])", text[start:]):
+                # «в 19 зарубежных стран», «не за 8000»: «в/на» не управляют
+                # родительным/дательным/творительным. Дроби («1/8») и
+                # наращения («31-й») сюда не берём — у них свои правила.
+                right = self._cases_right(text, start, skip_adj=True)
+                if right and pair[1] in right and pair[0] not in right:
+                    return pair[1]
+                return pair[0]
             # предлог ничего не решил — пробуем глагольное управление
             return self._verb_case(text, start) or model_case
         hard = self.PREP_HARD[pw]
@@ -2144,13 +2302,13 @@ class RUNorm:
         allowed = PREP_CASES.get(pw) or set()
         if model_case in allowed:
             return model_case
-        return ("ablt" if pw == "с" and "ablt" in allowed
+        return ("ablt" if pw in ("с", "со") and "ablt" in allowed
                 else "datv" if pw == "по" and "datv" in allowed
                 else model_case)
 
     # Служебные слова, которые стоят между глаголом и числом, но управления
     # не несут: «не превышает 5,5», «занимает всего 20 минут».
-    VERB_SKIP = {"не", "лишь", "уже", "всего", "только", "ещё", "еще",
+    VERB_SKIP = {"не", "ли", "лишь", "уже", "всего", "только", "ещё", "еще",
                  "также", "тоже", "вообще", "обычно", "сразу", "нынче",
                  "может", "могут", "должен", "должна", "должно", "должны",
                  "можно", "нужно", "надо", "будет", "будут", "станет"}
@@ -2232,7 +2390,7 @@ class RUNorm:
                 "gen1": "gent", "gen2": "gent", "acc2": "accs",
                 "loc1": "loct", "loc2": "loct"}.get(cases.pop())
 
-    def _cases_right(self, text, start):
+    def _cases_right(self, text, start, skip_adj=False):
         """Падежи существительного, которым ПРЯМО управляет предлог, или None.
 
         Родня `_only_case_right`, но отвечает не «однозначно ли», а
@@ -2256,13 +2414,25 @@ class RUNorm:
         if not self._ensure_morph():
             return None
         tail = re.sub(r"^[\d\s  ]+", "", text[start:])
-        m = re.match(r"[А-Яа-яЁё]{2,}(?![.\w])", tail)
+        m = re.match(r"([А-Яа-яЁё]{2,})(?!\w)", tail)
         if not m:
             return None
+        w = m.group(1).lower()
+        # Короткое слово с точкой — вероятное сокращение («г.», «км.»),
+        # пропускаем; полное слово в конце предложения («стран.») берём.
+        if len(w) <= 3 and tail[m.end():m.end() + 1] == ".":
+            return None
+        ps = self._morph.parse(w)
+        if skip_adj and ps and all(
+                p.tag.POS in ("ADJF", "PRTF") for p in ps if p.score >= 0.05):
+            m2 = re.match(r"\s+([А-Яа-яЁё]{2,})(?!\w)", tail[m.end():])
+            if m2 and not (len(m2.group(1)) <= 3
+                           and tail[m.end() + m2.end():m.end() + m2.end() + 1] == "."):
+                ps = self._morph.parse(m2.group(1).lower())
         norm = {"gen1": "gent", "gen2": "gent", "acc2": "accs",
                 "loc1": "loct", "loc2": "loct"}
         cases = set()
-        for p in self._morph.parse(m.group(0).lower()):
+        for p in ps:
             if p.tag.animacy == "anim":
                 return None
             c = p.tag.case
@@ -2338,22 +2508,20 @@ class RUNorm:
                         return "gent"
                     return "accs" if self._accs_ok(text, start) else None
                 if lemma in VERB_ACCS:
+                    # Форма справа однозначно творительная, дательная или
+                    # предложная — значит, число стоит не при прямом
+                    # объекте: «оплатили 2 картами», «занят 3 бортами».
+                    # Проверка ДО страдательного залога: «занят 3 бортами»
+                    # тоже PRTS, но «бортами» требует творительного, а не им.
+                    if self._only_case_right(text, start) in (
+                            "ablt", "datv", "loct"):
+                        return None
                     # у страдательного залога прямого объекта нет: в
                     # «Списано 1 250 ₽» число — подлежащее счётной
                     # конструкции, то есть именительный («списано тысяча
                     # двести пятьдесят рублей», не «тысячУ»)
                     if p.tag.POS == "PRTS":
                         return "nomn"
-                    # Форма справа однозначно творительная, дательная или
-                    # предложная — значит, число стоит не при прямом
-                    # объекте: «оплатили 2 картами» (орудие). Родительный
-                    # сюда НЕ входит: он при глаголе обычен у счётной
-                    # группы («занимают 1,2 млн га»), и вето на нём
-                    # отнимало винительный там, где он верен — сокращение
-                    # «млн» pymorphy разбирает именно родительным.
-                    if self._only_case_right(text, start) in (
-                            "ablt", "datv", "loct"):
-                        return None
                     return "accs" if self._accs_ok(text, start) else None
             # существительное пропускаем только как часть счётной группы
             # («3 часа» перед «20 минут»): слева от него должно быть число
@@ -2381,6 +2549,42 @@ class RUNorm:
     #: [кандидатов, токенов, 384] float32, то есть сотня-полторы килобайт;
     #: 256 записей держат весь горячий набор сокращений в пределах ~40 МБ.
     CAND_CACHE_MAX = 256
+
+    def _cand_states_onnx(self, cands):
+        """Состояния кандидатов в чистом ONNX/NumPy (zero torch), с кэшем."""
+        key = tuple(cands)
+        hit = self._cand_cache.get(key)
+        if hit is not None:
+            return hit
+        enc = self.tok_r(cands, padding=True, truncation=True,
+                         max_length=16, return_tensors="np")
+        ids = enc["input_ids"].astype(self.np.int64)
+        am = enc["attention_mask"].astype(self.np.int64)
+        h = self.reader_onnx.run(None, {"input_ids": ids,
+                                        "attention_mask": am})[0]
+        if len(self._cand_cache) >= self.CAND_CACHE_MAX:
+            self._cand_cache.clear()
+        val = (h, am)
+        self._cand_cache[key] = val
+        return val
+
+    def _read_scores_onnx(self, marked, cands, task):
+        """Полный ONNX-скоринг кандидатов (бэкбон + голова задачи, zero torch)."""
+        enc_ctx = self.tok_r([marked], truncation=True, max_length=96,
+                             return_tensors="np")
+        c_ids = enc_ctx["input_ids"].astype(self.np.int64)
+        c_am = enc_ctx["attention_mask"].astype(self.np.int64)
+        mem = self.reader_onnx.run(None, {"input_ids": c_ids,
+                                          "attention_mask": c_am})[0]
+        cand_h, cand_am = self._cand_states_onnx(cands)
+        head = (self.reader_head_read_onnx if task
+                else self.reader_head_abbr_onnx)
+        return head.run(None, {
+            "cand_h": cand_h,
+            "cand_mask": cand_am,
+            "mem": mem,
+            "mem_mask": c_am,
+        })[0]
 
     def _cand_states(self, cands):
         """Состояния кандидатов от бэкбона + их маска, с кэшем.
@@ -2458,9 +2662,25 @@ class RUNorm:
     def _judge(self, text, start, end, surface, cands, task=1):
         """Читатель: выбор из кандидатов в контексте."""
         cands = [c for c in dict.fromkeys(cands) if c]
-        if len(cands) == 1 or self.reader is None:
+        if len(cands) == 1 or (self.reader is None
+                               and self.reader_head_abbr_onnx is None
+                               and self.fast_reader is None):
             return cands[0], 1.0
         marked = self._mark_num(text, start, end, surface)
+        if self.fast_reader is not None:
+            import numpy as np
+            sc = self.fast_reader.score(marked, cands, task)
+            ex = np.exp(sc - sc.max())
+            probs = ex / ex.sum()
+            i = int(sc.argmax())
+            return cands[i], float(probs[i])
+        if self.reader_head_abbr_onnx is not None:
+            np = self.np
+            sc = self._read_scores_onnx(marked, cands, task)
+            ex = np.exp(sc - sc.max())
+            probs = ex / ex.sum()
+            i = int(sc.argmax())
+            return cands[i], float(probs[i])
         sc = self._read_scores(marked, cands, task)
         probs = sc.softmax(-1)
         i = int(sc.argmax())
@@ -2719,11 +2939,23 @@ class RUNorm:
         # вернули именительный. Квазипредлог меры требует родительного.
         if pw in GENT_GOVERNORS:
             return "gent"
+        # «между 4 и 5 млрд лет», «между 40 и 60 FPS»: второй член
+        # сочинительной группы под управлением «между» тоже в творительном.
+        if pw in ("и", "или", "либо") and re.search(
+                r"\bмежду\s+\S+\s+(?:и|или|либо)\s*$",
+                text[max(0, start - 30):start], re.I):
+            return "ablt"
+        if (pw in ("и", "или", "либо")
+                and re.search(r"\bиз\s+\d[^.,;:!?—–]{1,35}\s+(?:и|или|либо)\s*$",
+                              text[max(0, start - 45):start], re.I)
+                and self._only_case_right(text, start) not in ("ablt", "datv", "loct")):
+            return "gent"
         if PREP_CASES.get(pw):
             return model_case
         # управитель бывает и глагольным: «достигает тридцати трёх метров».
-        # Винительный отдаём именительным: units.agree() их не различает,
-        # и «занимает 1 мин» дало бы «одну минута».
+        # Винительный отдаём именительным для совместимости со счётными
+        # конструкциями («С карты списали тысяча двести рублей», «Стоит
+        # одна тонна», «Занимает одна минута»).
         vc = self._verb_case(text, start)
         return "nomn" if vc in (None, "accs") else vc
 
@@ -2763,6 +2995,17 @@ class RUNorm:
         # родительный терялся.
         if pw in GENT_GOVERNORS:
             return "gent"
+        # «между 4 и 5 млрд лет», «между 40 и 60 FPS»: второй член
+        # сочинительной группы под управлением «между» тоже в творительном.
+        if pw in ("и", "или", "либо") and re.search(
+                r"\bмежду\s+\S+\s+(?:и|или|либо)\s*$",
+                text[max(0, start - 30):start], re.I):
+            return "ablt"
+        if (pw in ("и", "или", "либо")
+                and re.search(r"\bиз\s+\d[^.,;:!?—–]{1,35}\s+(?:и|или|либо)\s*$",
+                              text[max(0, start - 45):start], re.I)
+                and self._only_case_right(text, start) not in ("ablt", "datv", "loct")):
+            return "gent"
         if PREP_CASES.get(pw):
             return model_case
         return self._verb_case(text, start) or "nomn"
@@ -2780,7 +3023,22 @@ class RUNorm:
         if not prev:
             return "nomn"
         pw = prev[-1].lower().strip("$€₽£¥(,.")
+        if (_is_modifier(pw)
+                and not re.search(r"[,;:—–]\s*$", text[:start])
+                and self._ensure_morph()
+                and all(p.tag.number == "plur" for p in self._morph.parse(pw)
+                        if p.tag.POS in ("ADJF", "PRTF") and p.score >= 0.05)):
+            pw = self._gov_word(text, start) or pw
         if pw in GENT_GOVERNORS:
+            return "gent"
+        if pw in ("и", "или", "либо") and re.search(
+                r"\bмежду\s+\S+\s+(?:и|или|либо)\s*$",
+                text[max(0, start - 30):start], re.I):
+            return "ablt"
+        if (pw in ("и", "или", "либо")
+                and re.search(r"\bиз\s+\d[^.,;:!?—–]{1,35}\s+(?:и|или|либо)\s*$",
+                              text[max(0, start - 45):start], re.I)
+                and self._only_case_right(text, start) not in ("ablt", "datv", "loct")):
             return "gent"
         allowed = PREP_CASES.get(pw)
         if allowed and "gent" in allowed:
@@ -3039,6 +3297,11 @@ class RUNorm:
                   if m_chain else None)
         if m_prev:
             prev_k = _canon(m_prev.group(1))
+            # В адресе «д. 9 корп. 4», «у д. 1 корп. 3» второе звено —
+            # приложение в именительном («дома девять корпус четыре»),
+            # а не несогласованное определение в родительном.
+            if prev_k == "д" and key in ("корп", "кор", "стр", "кв"):
+                return frozenset({"nomn"})
             # Оговорка про ссылочную цепочку нормативного акта. В
             # «по п. 2 ч. 1 ст. 81» хозяин сам стоит в косвенном падеже
             # (им управляет «по»), и зависимые идут родительным: «по
@@ -3069,6 +3332,11 @@ class RUNorm:
             return None                 # слева знак препинания или начало
         w = m.group(1).lower().replace("ё", "е")
         if w == "по":
+            # Диапазон «со стр. 5 по стр. 9», «с гл. 1 по гл. 5»: «по»
+            # в паре с «с/со» управляет винительным («по страницу девять»).
+            if re.search(r"\bсо?\s+(?:стр|с|гл|п|ст|разд|т)\.\s*\d+\s+по$",
+                         left[max(0, len(left) - 32):], re.I):
+                return frozenset({"accs"})
             # «по» двухпадежный, но распределительный винительный требует
             # голого числительного («по два раза»). Перед существительным-
             # классификатором это всегда датив: «по статье», «по части».
@@ -3483,16 +3751,17 @@ class RUNorm:
             return "gent"       # «около 3000 г. до н. э.»
         return None
 
-    def _head_slots(self, word, want_case=None):
+    def _head_slots(self, word, want_case=None, right=False):
         """(падеж, род, число) головного существительного из ROMAN_HEADS.
 
         Если словоформа многозначна по падежу («век» — им. или вин.),
         выбираем тот, которого требует предлог."""
         if not self._morph_on():
             return None
+        heads = (ROMAN_HEADS | ROMAN_RIGHT_ONLY_HEADS) if right else ROMAN_HEADS
         ps = [p for p in self._morph.parse(word.lower())
               if p.tag.POS == "NOUN" and p.normal_form.replace("ё", "е")
-              in ROMAN_HEADS]
+              in heads]
         if not ps:
             return None
         best = ps[0]
@@ -3512,6 +3781,25 @@ class RUNorm:
                        if str(p.tag.gender) in GENDERS), "masc")
             gender = g0
         return case, gender, (str(best.tag.number) == "plur")
+
+    def _century_case(self, text, start, tail=""):
+        """Падеж группы «век/столетие» с учётом глагола «датироваться» и
+        несогласованного определения после существительного:
+        «датируется XI в.» -> творительный, «Якорь XVIII в.» -> родительный."""
+        c = self._era_case(text, start, tail)
+        if c:
+            return c
+        clause = re.split(r"[.,;:!?—–]", text[:start])[-1]
+        words = [w for w in clause.split() if any(ch.isalpha() for ch in w)]
+        if any(w.lower().startswith("датир") for w in words[-4:]):
+            return "ablt"
+        if words and not re.search(r"[,.;:!?—–]\s*$", text[:start]):
+            lw = words[-1].lower().strip("«»\"'()")
+            if self._morph_on():
+                ps = self._morph.parse(lw)
+                if ps and ps[0].tag.POS == "NOUN" and lw not in ("это",):
+                    return "gent"
+        return "nomn"
 
     def _roman_slots(self, text, e):
         """Падеж и род римского порядкового — от головного слова.
@@ -3575,8 +3863,16 @@ class RUNorm:
                 if (key in ("ст", "стст")
                         and (e.data.get("value") or 0) < ROMAN_ST_MIN):
                     return None
-                return prep_case or "nomn", ROMAN_ABBR_HEAD[key][1]
-            hs = self._head_slots(w, prep_case)
+                return (prep_case or self._century_case(text, gstart, tail)), \
+                    ROMAN_ABBR_HEAD[key][1]
+            hs = self._head_slots(w, prep_case, right=True)
+            if not hs and self._morph_on():
+                # Прилагательное между римской и головой: «VII Вселенский собор».
+                w_ps = self._morph.parse(w.lower())
+                if w_ps and any(p.tag.POS == "ADJF" for p in w_ps[:2]):
+                    m2 = re.match(r"\s+([А-Яа-яЁё]{3,})", tail[m.end():])
+                    if m2:
+                        hs = self._head_slots(m2.group(1), prep_case, right=True)
             if hs:
                 # голова отделена своим предлогом («с IV по VI век»):
                 # согласуется она с ближайшим номером, а наш падеж даёт
@@ -3680,8 +3976,21 @@ class RUNorm:
             return "nomn", "masc"
         ps = [p for p in self._morph.parse(pm.group(1).lower())
               if p.tag.POS == "NOUN"]
+        # ТИТУЛ перед именем — надёжный управитель, даже когда само имя
+        # морфологии незнакомо («Султан Селим I», «император Бокасса II»).
+        tm = re.search(r"\b([А-Яа-яЁё]{4,})\s+$", text[:pm.start(1)])
+        title_case = None
+        if tm and tm.group(1).lower() in MONARCH_TITLES:
+            tp = [q for q in self._morph.parse(tm.group(1).lower())
+                  if q.tag.POS == "NOUN" and q.score > 0.3]
+            tc = {CASE_FOLD.get(str(q.tag.case), str(q.tag.case))
+                  for q in tp}
+            tc = {c for c in tc if c in CASES}
+            if len(tc) == 1:
+                title_case = tc.pop()
         if not ps:
-            return "nomn", "masc"
+            want = self._era_case(text, pm.start(1), "")
+            return (want or title_case or "nomn"), "masc"
         # Род — по сумме вероятностей разборов, и женский только при
         # уверенном перевесе: правителей-мужчин несравнимо больше, а
         # pymorphy для «Карла»/«Тутмоса» первым даёт выдуманную лемму
@@ -3689,6 +3998,12 @@ class RUNorm:
         femn = sum(p.score for p in ps if str(p.tag.gender) == "femn")
         gender = "femn" if femn >= 0.6 else "masc"
         ps = [p for p in ps if str(p.tag.gender) == gender] or ps
+        # Для мужских имён отсекаем омонимичные нарицательные (архаичное
+        # «карла» = карлик, nomn), если есть настоящий разбор имени (Name).
+        if gender == "masc":
+            named = [p for p in ps if "Name" in p.tag]
+            if named:
+                ps = named
         scores = {}
         for p in ps:
             c = CASE_FOLD.get(str(p.tag.case), str(p.tag.case))
@@ -3697,22 +4012,16 @@ class RUNorm:
         # предлог перед именем решает спор форм: «о Петре I» -> предложный
         want = self._era_case(text, pm.start(1), "")
         if want and want in scores:
-            return want, gender
-        # ТИТУЛ перед именем — тоже управитель, и он надёжнее самого
-        # имени: «император Бокасса II правил» давало «Бокасса
-        # ВТОРОГО», потому что pymorphy разбирает «Бокасса» как
-        # родительный (имя ему незнакомо, а окончание похоже). У титула
-        # падеж виден, и вся группа стоит в нём же.
-        tm = re.search(r"\b([А-Яа-яЁё]{4,})\s+$", text[:pm.start(1)])
-        if tm and tm.group(1).lower() in MONARCH_TITLES:
-            tp = [q for q in self._morph.parse(tm.group(1).lower())
-                  if q.tag.POS == "NOUN" and q.score > 0.3]
-            tc = {CASE_FOLD.get(str(q.tag.case), str(q.tag.case))
-                  for q in tp}
-            tc = {c for c in tc if c in CASES}
-            if len(tc) == 1:
-                return tc.pop(), gender
-        return (max(scores, key=scores.get) if scores else "nomn"), gender
+            return ("gent" if gender == "masc" and want == "accs" else want), gender
+        if title_case:
+            return ("gent" if gender == "masc" and title_case == "accs" else title_case), gender
+        best = max(scores, key=scores.get) if scores else "nomn"
+        # У одушевлённых правителей мужского рода винительный порядкового
+        # совпадает с родительным («видел Карла Четвёртого»), тогда как
+        # ordinal(..., case="accs") даёт неодушевлённое «Четвёртый».
+        if gender == "masc" and best == "accs":
+            best = "gent"
+        return best, gender
 
     def _roman_st_left(self, text, s):
         """Слева римская цифра от V и выше — значит «ст.» это столетие.
@@ -3742,7 +4051,7 @@ class RUNorm:
         if not m and not RE_ERA_P.match(text[e0:]):
             return None
         group_start = m.start() if m else s
-        case = self._era_case(text, group_start, text[e0:]) or "nomn"
+        case = self._century_case(text, group_start, text[e0:])
         forms = CENTURY_FORMS if word == "век" else CENTURY_FORMS_ST
         return forms[case][1 if plural else 0]
 
@@ -3881,10 +4190,34 @@ class RUNorm:
             # со словом слева, а что слева латиница, для него не
             # признак. Наращения («GPT-4-му») правило не трогает: у них
             # свой хвост, и там порядковое законно.
+            # Химический изотоп: «фосфора-32», «урана-235», «углерода-14» —
+            # номер изотопа не склоняется, читается количественным в им.п.
+            if (t == "int" and n is not None
+                    and re.search(
+                        r"\b(?:фосфор|уран|углерод|кобальт|йод|иод|цези|"
+                        r"стронци|плутони|ради|трити|водород|кислород|азот|"
+                        r"калий|кали|натри|хлор|желез|аргон|криптон|ксенон|"
+                        r"полони|радон|тори|америци|технеци)[а-яё]{0,3}-$",
+                        text[max(0, e.start - 20):e.start], re.I)):
+                return cardinal(n), "rule_isotope"
             if (t == "int" and n is not None
                     and MODEL_DASH_LEFT.search(text[max(0, e.start - 24):e.start])):
                 return cardinal(n), "rule_model_dash"
+            # «топ-1», «топ-40», «топ-100»: номер в рейтинге не склоняется
+            if (t == "int" and n is not None
+                    and re.search(r"\bтоп-$", text[max(0, e.start - 8):e.start], re.I)):
+                return cardinal(n, case="nomn", gender="masc"), "rule_top_n"
             if t == "roman":
+                # Имя правителя вплотную слева сильнее слова справа:
+                # «по приказу Екатерины II часть территорий» — «часть» справа
+                # начинает новую группу, а не «вторая часть».
+                from .detector import is_ruler_token
+                _pt = text[:e.start].rstrip().split()
+                _pt = _pt[-1] if _pt else ""
+                if is_ruler_token(_pt):
+                    ms = self._monarch_slots(text, e.start)
+                    if ms:
+                        return ordinal(n, case=ms[0], gender=ms[1]), "rule_monarch"
                 # Согласование с головой — правило: «в XX веке» (предложный),
                 # «глава IV» (женский род). Классификатор обучен на арабских
                 # цифрах и на римских наугад даёт и падеж, и род.
@@ -3942,7 +4275,10 @@ class RUNorm:
             # (А) НОМЕР при сокращении-классификаторе: «д. 5», «в п. 5»,
             # «ст. 432». Назывная функция: число не склоняется. Длинные
             # номера оставляем прежнему пути — там спор с чтением по цифрам.
-            if t == "int" and "id" not in e.alts:
+            # Год («изд. 1954 г.») не трогаем — это дата издания, не номер.
+            if (t == "int" and "id" not in e.alts
+                    and not ("year" in e.alts
+                             and RE_YEAR_RIGHT.match(text[e.end:]))):
                 lab = self._label_before(text, e.start)
                 if lab:
                     return self._label_number(text, e, lab, n)
@@ -3975,12 +4311,19 @@ class RUNorm:
             # «id» тут не случайная оговорка: длинный номер при ярлыке
             # бывает кодом, который читают по цифрам («код подъезда
             # 1534»), и спор чтения решает ветка id, а не это правило.
+            _slot_l = (self._slot_label(text, e.start)
+                       if (t == "int" and n is not None and "id" not in e.alts)
+                       else None)
             slot = (t == "int" and n is not None and "id" not in e.alts
                     and not ("year" in e.alts
                              and RE_YEAR_RIGHT.match(text[e.end:]))
                     and not DATE_TAIL.match(text[e.end:])
-                    and self._slot_label(text, e.start)
-                    and not self._counted_right(text, e.end, n))
+                    and (_slot_l is not None
+                         or bool(re.search(r"№\s*$", text[max(0, e.start - 4):e.start])))
+                    and (_slot_l in ("числитель", "знаменатель")
+                         or (not self._counted_right(text, e.end, n)
+                             and not (_slot_l == "уровень"
+                                      and self._plural_noun_right(text, e.end)))))
             if slot:
                 return (cardinal(n, case="nomn", gender="masc"),
                         "rule_slot_nomn")
@@ -3991,6 +4334,103 @@ class RUNorm:
             if (t == "int" and ntype == "ordinal" and "year" not in e.alts
                     and self._plural_noun_right(text, e.end)):
                 ntype = "cardinal"
+            # (Б2) Инвариант единственного числа косвенного падежа: при
+            # числительном >= 2 (кроме *1 != 11) существительное справа
+            # в однозначном предложном/дательном/творительном ЕДИНСТВЕННОГО
+            # числа с согласованным предлогом («на 63 месте», «перед 4
+            # разворотом», «между 20 и 25 числом») грамматически требует
+            # ПОРЯДКОВОГО числительного.
+            if (t == "int" and "year" not in e.alts and n is not None
+                    and 1 <= n <= 999 and self._ensure_morph()):
+                _mn = re.match(r"[ \u00a0]+([а-яё]{3,})(?!\w)",
+                               text[e.end:e.end + 40])
+                if _mn and not (len(_mn.group(1)) <= 3
+                                and text[e.end + _mn.end():e.end + _mn.end() + 1] == "."):
+                    _nw = _mn.group(1)
+                    _pw_o = self._prev_word(text, e.start) or ""
+                    _nps = [p for p in self._morph.parse(_nw) if p.score >= 0.05]
+                    if _nps and all(p.tag.POS == "NOUN" for p in _nps):
+                        _OBL_PREPS = {
+                            "loct": ("в", "во", "на", "при", "о", "об", "обо"),
+                            "datv": ("к", "ко", "по"),
+                            "ablt": ("с", "со", "перед", "над", "под", "за", "между"),
+                        }
+                        if (n >= 2 and (n % 10 != 1 or n % 100 == 11)
+                                and all(p.tag.number == "sing"
+                                        and p.tag.case in ("loct", "loc2", "datv", "ablt")
+                                        for p in _nps)):
+                            _nc = CASE_FOLD.get(_nps[0].tag.case, _nps[0].tag.case)
+                            _has_prep = (_pw_o in _OBL_PREPS.get(_nc, ())
+                                         or (_nc == "ablt" and _pw_o in ("и", "или", "либо")
+                                             and bool(re.search(
+                                                 r"\bмежду\s+\S+\s+(?:и|или|либо)\s*$",
+                                                 text[max(0, e.start - 30):e.start], re.I))))
+                            if _has_prep:
+                                _ng = _nps[0].tag.gender or "masc"
+                                ntype, case, gender, number = "ordinal", _nc, _ng, "sing"
+                        elif (n >= 2 and (n % 10 not in (1, 2, 3, 4)
+                                          or n % 100 in (11, 12, 13, 14))
+                              and all(p.tag.number == "sing"
+                                      and p.tag.case in ("gent", "gen2")
+                                      for p in _nps)
+                              and _nw not in ("утра", "вечера", "ночи", "дня", "года")
+                              and _nw not in R.MONTHS_GENT
+                              and _pw_o in ("с", "со", "от", "до", "из", "после")):
+                            _ng = _nps[0].tag.gender or "masc"
+                            ntype, case, gender, number = "ordinal", "gent", _ng, "sing"
+                        elif (_nw == "степени" and 1 <= n <= 10
+                              and _pw_o not in ("в", "во")):
+                            ntype, case, gender, number = "ordinal", "gent", "femn", "sing"
+                        elif (_nw == "места" and n >= 1
+                              and re.match(r"(?:достиг|заня|добра)", _pw_o)):
+                            ntype, case, gender, number = "ordinal", "gent", "neut", "sing"
+                        elif (_nw == "серии" and n >= 2
+                              and _pw_o in ("с", "со", "от", "до", "после")):
+                            ntype, case, gender, number = "ordinal", "gent", "femn", "sing"
+                        elif (_nw == "дня" and n >= 1
+                              and (n % 10 == 1 and n % 100 != 11)
+                              and _pw_o in ("с", "со")):
+                            ntype, case, gender, number = "ordinal", "gent", "masc", "sing"
+            # (Б3) Голый год под предлогом «в/во» или «с/со» без слова «год»:
+            # «в 1998 издательством» -> предложный (не творительный!),
+            # «с 1863 редакторы» -> родительный (не творительный!).
+            if (t == "int" and ntype == "ordinal" and n is not None
+                    and 1000 <= n <= 2199
+                    and not RE_YEAR_RIGHT.match(text[e.end:])):
+                _pw_y = self._prev_word(text, e.start) or ""
+                if _pw_y in ("в", "во"):
+                    case, gender = "loct", "masc"
+                elif _pw_y in ("с", "со", "летом", "зимой", "весной", "осенью"):
+                    case, gender = "gent", "masc"
+            # (Б4) Подписанное голое число «−1», «+1»: без существительного
+            # женского рода справа род всегда мужской («всего минус один»).
+            if (t == "int" and ntype == "cardinal" and n is not None
+                    and n % 10 == 1 and n % 100 != 11 and gender == "femn"
+                    and re.search(r"[+−\-±]\s*$", text[max(0, e.start - 3):e.start])):
+                gender = "masc"
+            # (Б5) Второй операнд математической пары: «разность 100 и 64»,
+            # «квадрат суммы 3 и 2» — оба числа в родительном.
+            if (t == "int" and ntype == "cardinal"
+                    and re.search(r"\b(?:произведени\w*|сумм\w*|разност\w*)\s+\d+\s+и\s*$",
+                                  text[max(0, e.start - 35):e.start], re.I)):
+                case = "gent"
+            # (Б6) Согласование рода для *1 != 11 перед однозначным ед. ч.
+            # существительным («произведено 21 орудие» -> «двадцать одно орудие»).
+            # Одиночную «1» не трогаем («при умножении на 1 число не меняется»).
+            if (t == "int" and ntype == "cardinal" and n is not None
+                    and n >= 21 and n % 10 == 1 and n % 100 != 11
+                    and case in ("nomn", "accs") and self._ensure_morph()):
+                _mn1 = re.match(r"[ \u00a0]+([а-яё]{3,})(?!\w)",
+                                text[e.end:e.end + 40])
+                if _mn1:
+                    _ps1 = [p for p in self._morph.parse(_mn1.group(1))
+                            if p.score >= 0.05]
+                    if (_ps1 and all(p.tag.POS == "NOUN" and p.tag.number == "sing"
+                                     and p.tag.case in ("nomn", "accs")
+                                     for p in _ps1)):
+                        _g1 = {p.tag.gender for p in _ps1 if p.tag.gender}
+                        if len(_g1) == 1:
+                            gender = _g1.pop()
             fn = ordinal if (ntype == "ordinal" or t == "adorned"
                              and not d.get("tail", "").endswith(("х", "ми"))
                              or t == "adorned") else cardinal
@@ -4002,10 +4442,32 @@ class RUNorm:
                       and self._collective_ok(text, e.end))
             if ntype == "cardinal" and case in ("gent", "accs"):
                 case = self._count_subject_case(text, e.start, case)
-                # число, открывающее предложение, — почти всегда подлежащее:
-                # «2 взрослых летят» -> «Двое взрослых», не «Двоих»
+                # число, открывающее предложение или часть после двоеточия,
+                # — подлежащее/перечисление: «2 взрослых летят»,
+                # «Квартал сдан: 1456 квартир».
                 if case in ("gent", "accs") and not text[:e.start].strip():
                     case = "nomn"
+                elif case == "accs" and re.search(r"[:;—–]\s*$", text[:e.start]):
+                    case = "nomn"
+            # Дистрибутивное «по + N» при N >= 2 (кроме 1000): если справа
+            # нет существительного в дательном множественного («по 5 контурам»,
+            # «по 3 участкам»), «по» управляет винительным («по 4 доски»,
+            # «по 500 000 рублей», «по 40 000 знаков», «по 2000 за пачку»).
+            if (t == "int" and ntype == "cardinal" and case == "datv"
+                    and n is not None and n >= 2
+                    and n not in (1000, 1000000, 1000000000)
+                    and self._prev_word(text, e.start) == "по"):
+                _has_datv_noun = False
+                if self._ensure_morph():
+                    _mpo = re.match(r"[ \xa0]+([а-яё]{3,})(?!\w)",
+                                    text[e.end:e.end + 40])
+                    if _mpo:
+                        _has_datv_noun = any(
+                            p.tag.POS == "NOUN" and p.tag.case == "datv"
+                            and p.tag.number == "plur"
+                            for p in self._morph.parse(_mpo.group(1)))
+                if not _has_datv_noun:
+                    case = "accs"
             # «8 марта», «23 числа» — обстоятельство времени, родительный
             if ntype == "ordinal" and DATE_TAIL.match(text[e.end:]):
                 case, gender = "gent", "masc"
@@ -4157,6 +4619,20 @@ class RUNorm:
             # или предлога слева это назывная конструкция, именительный.
             case = self._measure_nomn(text, e.start, case)
         if t == "money":
+            # «со 100 рублей»: при явной родительной форме валюты в тексте
+            # под предлогом «с/со» это родительный («со ста рублей»), а не
+            # творительный («со ста рублями»).
+            if case == "ablt" and self._prev_word(text, e.start) in ("с", "со"):
+                if re.search(r"\b(?:рублей|долларов|гривен)\b", e.text, re.I):
+                    case = "gent"
+            # Дистрибутивное «по + сумма» (N >= 2, N != 1000): «по 3 000 ₽»,
+            # «по $120 000», «по $71 000» -> винительный («по три тысячи
+            # рублей», «по семьдесят одну тысячу долларов»), не дательный.
+            if (case == "datv" and "value" in d and not d.get("scale")
+                    and d["value"] >= 2
+                    and d["value"] not in (1000, 1000000, 1000000000)
+                    and self._prev_word(text, e.start) == "по"):
+                case = "accs"
             amt = d.get("s") or str(d.get("value"))
             per = self._per_tail(d)
             if d.get("scale") and "." in str(amt):
@@ -4179,6 +4655,13 @@ class RUNorm:
             if str(val).isdigit():
                 if case in ("gent", "loct", "datv", "ablt"):
                     case = self._measure_nomn(text, e.start, case)
+                # Однородный второй процент под предлогом «с»:
+                # «Сыворотка с 4% ниацинамида и 2% цинка» -> «и двумя процентами».
+                if (case == "nomn"
+                        and re.search(r"\bсо?\s+\d+(?:[.,]\d+)?\s*%\s+"
+                                      r"[а-яё]{3,}\s+и\s*$",
+                                      text[max(0, e.start - 45):e.start], re.I)):
+                    case = "ablt"
                 num = cardinal(int(val), case=case)
             else:
                 # Дробь склоняется целиком («до семи целых четырёх
@@ -4199,6 +4682,15 @@ class RUNorm:
                 # предлога и управителя «стаканчики объёмом 0,5 л» —
                 # именительный. Для целых её делает ветка ниже.
                 case = self._frac_case(text, e.start, case)
+                # «В 2,5 км к югу», «в 1,5 км от города»: расстояние +
+                # направление/ориентир требуют предложного, а не винительного.
+                if (case == "accs" and lemma in ("километр", "метр")
+                        and self._prev_word(text, e.start) in ("в", "во")
+                        and (re.match(r"\s*(?:к\s+(?:юг|север|восток|запад|северо|юго)|от\s+)",
+                                      text[e.end:], re.I)
+                             or re.search(r"\bнаход\w+\s+в\s+$",
+                                          text[max(0, e.start - 20):e.start], re.I))):
+                    case = "loct"
                 # Стиль выбирает render_decimal по политике: отбор по
                 # подстроке « и » здесь был ненадёжен — в косвенных
                 # падежах это «четырёх и шести десятых», и союз мог бы
@@ -4217,10 +4709,16 @@ class RUNorm:
                 # «ноль целых четыре десятых процентнОГО пункта». Эталон
                 # держит это различие строго: 42 строки «десятых
                 # квадратного» против 4 «с половиной квадратных».
-                unit = agree_fraction(
-                    lemma, case,
-                    counted=("половин" in num or num.startswith(
-                        ("полтора", "полторы", "полутора"))))
+                _is_half = ("половин" in num or num.startswith(
+                    ("полтора", "полторы", "полутора")))
+                # В косвенных падежах при «полтора» и «N с половиной» единица
+                # стоит во МНОЖЕСТВЕННОМ числе того же падежа («до полутора
+                # литров», «с полутора килограммами», «в двух с половиной
+                # километрах»), а не в род. ед. («полутора литра»).
+                if _is_half and case in ("gent", "datv", "ablt", "loct"):
+                    unit = agree(5, lemma, case)
+                else:
+                    unit = agree_fraction(lemma, case, counted=_is_half)
             else:
                 # маркируем только цифры: единица обязана остаться в контексте,
                 # иначе классификатору не из чего брать падеж
@@ -4228,23 +4726,64 @@ class RUNorm:
                 ntype, case2, gender, number = self._slots(
                     text, e.start, num_end, text[e.start:num_end].strip())
                 case = case2
-                # «Скорость 90 км/ч» — назывная конструкция: без предлога и
-                # управителя падеж именительный, а модель даёт косвенный
                 if case in ("gent", "loct", "datv", "ablt"):
                     case = self._money_gent_ok(text, e.start) \
                         if case == "gent" else self._measure_nomn(text, e.start, case)
-                # Винительный меры читаем как именительный: units.agree()
-                # винительного не умеет (даёт счётную форму), и «занимает
-                # 1 мин» разошлось бы в «однУ минутА». Для всех чисел
-                # кроме «1» эти падежи и так совпадают.
-                if case == "accs":
+                # «с высоты 979 м», «с глубины 4 м» -> родительный
+                # (но НЕ «до высоты 900 м» и НЕ «набор высоты 850 м»).
+                if (case == "nomn"
+                        and re.search(r"\bс\s+(?:высоты|глубины)\s*$",
+                                      text[max(0, e.start - 20):e.start], re.I)):
+                    case = "gent"
+                # «15 мл пробника хватит», «3 мл геля достаточно»,
+                # «100 г пряжи хватит»: мера в начале клаузы перед
+                # «хватит»/«достаточно» — родительный.
+                if (case == "nomn"
+                        and not re.search(r"[А-Яа-яЁё]\s*$",
+                                          re.split(r"[,.;:!?—–]", text[:e.start])[-1])
+                        and re.match(
+                            r"[ \xa0]+(?:[а-яё]+(?:[ \xa0]+(?:с|из|от|для|без)"
+                            r"(?:[ \xa0]+[A-Za-zА-Яа-яЁё0-9]+){1,2})?[ \xa0]+){0,3}"
+                            r"(?:хватит|достаточно)\b",
+                            text[e.end:], re.I)):
+                    case = "gent"
+                # Спортивная дистанция: «бег на 100 км», «гонка на 15 км» ->
+                # винительный (совпадающий с им.), не предложный («на ста километрах»).
+                if (case == "loct" and lemma in ("километр", "метр")
+                        and re.search(
+                            r"\b(?:бег[ауе]?|забег\w*|гонк\w*|дистанци\w*|"
+                            r"заплыв\w*|эстафет\w*)\s+на\s+$",
+                            text[max(0, e.start - 24):e.start], re.I)):
                     case = "nomn"
+                # Второй член составной длительности под управителем родительного:
+                # «до 1 ч 15 мин», «хватит ли 2 ч 5 мин» -> родительный.
+                if (case in ("nomn", "accs")
+                        and lemma in ("минута", "секунда")
+                        and re.search(r"\b(?:до|от|около|хватит(?:\s+ли)?|не\s+хватает)\s+\d+\s*(?:ч\.?|час\w*)\s*$",
+                                      text[max(0, e.start - 32):e.start], re.I)):
+                    case = "gent"
+                if case == "accs":
+                    # Винительный при мере сохраняем для явных глаголов
+                    # рецептов/рукоделия и «превышает» («Добавьте одну чайную
+                    # ложку», «Наберите сорок одну петлю», «превышает двадцать
+                    # одну тысячу»), в остальных случаях — именительный.
+                    _pw_m = self._prev_word(text, e.start) or ""
+                    if not re.match(
+                            r"(?:добав|набер|всып|возьм|полож|влей|отмер|"
+                            r"налей|насып|превыша|превыси)", _pw_m):
+                        case = "nomn"
                 # дистрибутивное «по»: при единице — датив («по одному
-                # миллиграмму»), при большем числе — винительный («по два раза»)
+                # миллиграмму»), при большем числе (!= 1000) — винительный
+                # («по 2000 МЕ» -> «по две тысячи», «по 70 000 км» -> «по семьдесят тысяч»)
                 _pv = [w for w in text[:e.start].rstrip().split()
                        if any(ch.isalpha() for ch in w)]
-                if _pv and _pv[-1].lower() == "по" and d["value"] == 1:
-                    case = "datv"
+                if _pv and _pv[-1].lower() == "по":
+                    if d["value"] == 1:
+                        case = "datv"
+                    elif (d["value"] >= 2
+                          and d["value"] not in (1000, 1000000, 1000000000)
+                          and case == "datv"):
+                        case = "accs"
                 from .units import gender_of, plural_only
                 # Мера БЕЗ НАРАЩЕНИЯ порядковой не бывает: «50 мкВ» —
                 # это всегда количество, а «134-й км» пишут с хвостом и
@@ -4299,6 +4838,12 @@ class RUNorm:
             if case in ("gent", "loct", "datv", "ablt"):
                 case = (self._money_gent_ok(text, e.start) if case == "gent"
                         else self._measure_nomn(text, e.start, case))
+            # «1 500 млрд т углерода заперто...»: в начале предложения/клаузы
+            # без глагола или предлога слева масштабное число — именительный.
+            if (case == "accs"
+                    and not re.search(r"[А-Яа-яЁё]",
+                                      re.split(r"[,.;:!?—–]", text[:e.start])[-1])):
+                case = "nomn"
             forms = SCALES[d["scale"]][1]
             # единица после масштабного слова всегда в родительном
             # множественного: «шестьдесят миллионов ТОНН», «в двухстах
@@ -4325,9 +4870,17 @@ class RUNorm:
             # Падеж берём дробным правилом: _measure_nomn выше уже свёл
             # винительный к именительному, а дробь их различает
             # («вернула в оборот одну целую две десятых миллиарда»).
+            _sc_case = self._frac_case(text, e.start, case_raw)
+            if (_sc_case == "accs" and d.get("unit") in ("километр", "метр")
+                    and self._prev_word(text, e.start) in ("в", "во")
+                    and (re.match(r"\s*(?:к\s+(?:юг|север|восток|запад|северо|юго)|от\s+)",
+                                  text[e.end:], re.I)
+                         or re.search(r"\bнаход\w+\s+в\s+$",
+                                      text[max(0, e.start - 20):e.start], re.I))):
+                _sc_case = "loct"
             return (R.render_scale_fraction(
                 str(d.get("s", "0")), d["scale"],
-                self._frac_case(text, e.start, case_raw),
+                _sc_case,
                 self._dec_style()) + tail_unit, "render")
         if t == "decimal":
             ctx = text[max(0, e.start - 50):e.start].lower()
@@ -4402,14 +4955,25 @@ class RUNorm:
                     self._dec_style())
                 if _dec:
                     return _dec[0], "rule_decimal_not_date"
+            # «29.06.1945 года»: если полное слово «года» уже стоит в тексте
+            # сразу за датой (а не вошло в сам спан), не дублируем «года».
+            # Сокращение «г.» сюда не берём — его снимает правило rule_year_dup.
+            _dup_yr = (bool(d.get("year"))
+                       and not re.search(r"год|г\.", e.text, re.I)
+                       and bool(re.match(r"\s*(?:год[ауые]?|годом)(?![а-яё])",
+                                         text[e.end:], re.I)))
+            def _date_out(s, mod):
+                if _dup_yr and s.endswith(" года"):
+                    s = s[:-5]
+                return s, mod
             cands = R.render_date(d["day"], d["month"], d.get("year"))[:3]
             # Второй член сочинительной группы: «между 1 и 10 января».
             # Правило однозначно (предлог группы), поэтому не отдаём выбор
             # модели — иначе она берёт падеж от глагола справа.
             _cc = self._coord_date_case(text, e.start)
             if _cc:
-                return R.render_date(d["day"], d["month"], d.get("year"),
-                                     case=_cc)[0], "rule_date_coord"
+                return _date_out(R.render_date(d["day"], d["month"], d.get("year"),
+                                               case=_cc)[0], "rule_date_coord")
             # Предлог непосредственно слева управляет датой однозначно и
             # сильнее, чем глагол поодаль: «перенесли на 15.03» —
             # винительный, хотя глагол слева требовал бы родительного.
@@ -4419,14 +4983,14 @@ class RUNorm:
             _pc = (PREP_DATE_CASE.get(_pv[-1].lower().strip("(,.«\""))
                    if _pv else None)
             if _pc:
-                return R.render_date(d["day"], d["month"], d.get("year"),
-                                     case=_pc)[0], "rule_date_prep"
+                return _date_out(R.render_date(d["day"], d["month"], d.get("year"),
+                                               case=_pc)[0], "rule_date_prep")
             # «1 сентября в 14:00» — дата с временным хвостом, то есть
             # обстоятельство: родительный, а не назывной именительный
             if TIME_AFTER_DATE.match(text[e.end:]):
                 gent_first = [c for c in cands if c.split()[0].endswith("го")]
                 if gent_first:
-                    return gent_first[0], "rule_date_time_tail"
+                    return _date_out(gent_first[0], "rule_date_time_tail")
             # «8 марта вылетаем» — обстоятельство времени, родительный;
             # «Восьмое марта — праздник» остаётся назывным (там не глагол).
             # Глагол слева («Каникулы начнутся 28.12») работает так же:
@@ -4436,7 +5000,7 @@ class RUNorm:
                 if gent_first:
                     # правило здесь однозначно: не отдаём выбор модели, иначе
                     # она перебивает порядок кандидатов и ставит именительный
-                    return gent_first[0], "rule_date_adverbial"
+                    return _date_out(gent_first[0], "rule_date_adverbial")
             # Предлог срока слева управляет однозначно: «до 10.12» — это
             # дата в родительном, и никакой «десять двенадцать» тут
             # невозможен. Альтернативы версии/дроби не предлагаем вовсе:
@@ -4445,14 +5009,14 @@ class RUNorm:
                          text[max(0, e.start - 20):e.start], re.I):
                 gent = [c for c in cands if c.split()[0].endswith("го")]
                 if gent:
-                    return gent[0], "rule_date_prep"
+                    return _date_out(gent[0], "rule_date_prep")
             for alt in e.alts:
                 if alt == "decimal":
                     cands += R.render_decimal(f"{d['day']}.{d['month']:02d}")[:1]
                 if alt == "version":
                     cands += R.render_version([str(d["day"]), str(d["month"])])[:1]
             word, _ = self._judge(text, e.start, e.end, e.text, cands)
-            return word, "judge"
+            return _date_out(word, "judge")
         if t == "time":
             # предлог перед временем управляет падежом однозначно:
             # «с 9:00» -> родительный, «к 9:00» -> дательный
@@ -4596,9 +5160,21 @@ class RUNorm:
             # вторую».
             if RE_MATH_MUL_LEFT.search(ctx):
                 case = "accs"
+            # «разность 9/10 и 1/2», «сумма 5/9 и 2/9»: математическое
+            # существительное слева управляет родительным для обеих дробей.
+            if re.search(r"\b(?:разност\w*|сумм\w*|произведени\w*|частн\w*)"
+                         r"(?:\s+\S+\s+и)?\s*$", ctx):
+                case = "gent"
+            elif re.search(r"\bрав(?:ен|на|но|ны)\s*$", ctx):
+                case = "datv"
             rs = R.render_slash_fraction(d["num"], d["den"], case=case)
             if "давлени" in ctx or "пульс" in ctx:
-                return f"{cardinal(d['num'])} на {cardinal(d['den'])}", "rule_bp"
+                _pw_bp = self._prev_word(text, e.start) or ""
+                _bp_c = ("gent" if _pw_bp in ("с", "со", "до", "от", "выше",
+                                              "ниже", "более", "менее", "около")
+                         else "nomn")
+                return (f"{cardinal(d['num'], case=_bp_c)} на "
+                        f"{cardinal(d['den'])}"), "rule_bp"
             # Сменный график и игровая стата: «вахта 2/2», «график 5/2»,
             # «стата 32/5» — эталон читает их двумя числами подряд, без
             # связки, а читатель давал «два НА два». Решает лексика
@@ -4639,6 +5215,12 @@ class RUNorm:
                 lex = R.render_lexical_fraction(d["num"], d["den"], case)
                 if lex:
                     return lex + unit_tail, "rule_lex_fraction"
+            # Математический контекст: «ответ равен 4/5», «произведение 1/2
+            # и 1/3 равно 1/6» — это обыкновенная дробь, а не «четыре на пять».
+            if re.search(r"\b(?:равен|равна|равно|равны|произведени\w*|сумм\w*|"
+                         r"разност\w*|частн\w*|слагаем\w*|делим\w*|делител\w*)\b",
+                         text, re.I):
+                return rs[0], "rule_math_fraction"
             cands = [rs[0], f"{cardinal(d['num'])} на {cardinal(d['den'])}",
                      f"{cardinal(d['num'])} дробь {cardinal(d['den'])}"]
             word, _ = self._judge(text, e.start, e.end, e.text, cands)
@@ -4658,8 +5240,134 @@ class RUNorm:
             # предлоге «к» стоит в дательном.
             return (f"{self._dec_bound(d['a'], 'nomn')} к "
                     f"{self._dec_bound(d['b'], 'datv')}"), "rule_ratio"
+        if t == "pharma_pack":
+            from .units import agree
+            n = d["n"]
+            return f"{cardinal(n)} {agree(n, 'штука', 'nomn')} в упаковке", \
+                "rule_pharma_pack"
+        if t == "cadj_komn":
+            n = d["n"]
+            pref = "двух" if n == 2 else join_prefix(n)
+            if not pref:
+                return None, None
+            # Согласование по контексту слева/справа: «Предлагаем 2-комн. кв.»
+            # -> «двухкомнатную квартиру», «в 2-комн. кв.» -> «двухкомнатной квартире»,
+            # иначе именительный женского («двухкомнатная квартира»).
+            prev_w = self._prev_word(text, e.start)
+            if prev_w in ("в", "во", "о", "об", "на"):
+                adj, kv = pref + "комнатной", "квартире"
+            elif prev_w in ("из", "от", "до", "для", "без", "у"):
+                adj, kv = pref + "комнатной", "квартиры"
+            else:
+                vc = self._verb_case(text, e.start)
+                if ((vc == "accs" and not (prev_w and prev_w.startswith("сто")))
+                        or (prev_w and prev_w.startswith((
+                            "предлага", "сдам", "сдаю", "продам", "продаю", "куплю",
+                            "ищу", "сниму", "покупа")))):
+                    adj, kv = pref + "комнатную", "квартиру"
+                else:
+                    adj, kv = pref + "комнатная", "квартира"
+            return (f"{adj} {kv}" if d.get("kv") else adj), "rule_cadj_komn"
+        if t == "cadj_unit":
+            _UNIT_ADJ = {
+                "мм": "миллиметровый", "см": "сантиметровый",
+                "дм": "дециметровый", "км": "километровый",
+                "мкм": "микрометровый", "нм": "нанометровый",
+            }
+            adj_lemma = _UNIT_ADJ[d["u"]]
+            raw_n = d["s"]
+            # Согласование прилагательного с существительным справа
+            adj = adj_lemma
+            if self._ensure_morph():
+                ap = next((p for p in self._morph.parse(adj_lemma)
+                           if p.tag.POS == "ADJF" and p.normal_form == adj_lemma),
+                          None)
+                nm = re.match(r"[ \xa0]+([А-Яа-яЁё]{3,})", text[e.end:e.end + 40])
+                if ap and nm:
+                    nps = [p for p in self._morph.parse(nm.group(1).lower())
+                           if p.tag.POS == "NOUN" and p.score >= 0.05]
+                    if nps:
+                        # Предпочитаем падеж от предлога слева, если он есть
+                        want_c = self._era_case(text, e.start, "")
+                        np0 = next((p for p in nps
+                                    if want_c and CASE_FOLD.get(str(p.tag.case), str(p.tag.case)) == want_c),
+                                   nps[0])
+                        c = CASE_FOLD.get(str(np0.tag.case), str(np0.tag.case))
+                        num = str(np0.tag.number)
+                        grams = {c, num} if c in CASES else {num}
+                        if num == "sing" and np0.tag.gender:
+                            grams.add(str(np0.tag.gender))
+                        if c == "accs" and (num == "plur" or str(np0.tag.gender) == "masc"):
+                            grams.add(str(np0.tag.animacy or "inan"))
+                        inf = ap.inflect(grams) or ap.inflect(grams - {"inan", "anim"})
+                        if inf:
+                            adj = inf.word
+            if "," in raw_n or "." in raw_n:
+                num_w = R.render_decimal(raw_n, case="gent",
+                                         style=self._dec_style())[0]
+                return f"{num_w} {adj}", "rule_cadj_unit"
+            n_val = int(raw_n)
+            pref = "двух" if n_val == 2 else join_prefix(n_val)
+            if pref and " " not in pref and n_val <= 10:
+                return pref + adj, "rule_cadj_unit"
+            return f"{cardinal(n_val, case='gent')} {adj}", "rule_cadj_unit"
+        if t == "biblio_vols":
+            from .units import agree
+            n = d["value"]
+            return f"{cardinal(n, case='loct', gender='masc')} {agree(n, 'том', 'loct')}", \
+                "rule_biblio_vols"
+        if t == "month_year":
+            MON_FORMS = {
+                "nomn": ["январь", "февраль", "март", "апрель", "май", "июнь",
+                         "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"],
+                "gent": R.MONTHS_GENT,
+                "loct": ["январе", "феврале", "марте", "апреле", "мае", "июне",
+                         "июле", "августе", "сентябре", "октябре", "ноябре", "декабре"],
+                "datv": ["январю", "февралю", "марту", "апрелю", "маю", "июню",
+                         "июлю", "августу", "сентябрю", "октябрю", "ноябрю", "декабрю"],
+            }
+            pw = self._prev_word(text, e.start)
+            mc = ("gent" if pw in ("до", "с", "со", "от", "после")
+                  else "loct" if pw in ("в", "во")
+                  else "datv" if pw in ("к", "ко") else "nomn")
+            m_word = MON_FORMS[mc][d["month"] - 1]
+            yr = ordinal(d["year"], case="gent", gender="masc")
+            return f"{m_word} {yr} года", "rule_month_year"
+        if t == "century_arabic":
+            c = self._century_case(text, e.start, text[e.end:])
+            return (f"{ordinal(d['value'], case=c, gender='masc')} "
+                    f"{CENTURY_FORMS[c][0]}"), "rule_century"
+        if t == "ufrac":
+            w, fn, fd = d["whole"], d["num"], d["den"]
+            u = d.get("unit")
+            from .units import agree_fraction, gender_of
+            g = gender_of(u) if u else "masc"
+            c = self._frac_case(text, e.start, "nomn")
+            if fn == 1 and fd == 2:
+                out = R._half_reading(w, c, g)
+            else:
+                out = (f"{cardinal(w, case=c, gender=g)} и "
+                       f"{R.render_slash_fraction(fn, fd, case=c)[0]}")
+            if u:
+                if fn == 1 and fd == 2 and c in ("gent", "datv", "ablt", "loct"):
+                    from .units import agree
+                    out += " " + agree(5, u, c)
+                else:
+                    out += " " + agree_fraction(u, c, counted=True)
+            return out, "rule_ufrac"
         if t == "power":
-            return R.render_power(d["base"], d["exp"], case=case)[0], "render"
+            # «до 90×10⁹/л»: после знака умножения основание степени стоит в
+            # именительном («на десять в девятой степени»), а «/л» читается
+            # «на литр». То же после «равно»: «Чему равно 8²?» -> «восемь».
+            _pw_p = self._prev_word(text, e.start)
+            pc = ("nomn" if (text[:e.start].rstrip().endswith(("×", "*"))
+                             or _pw_p in ("равно", "равен", "равна", "равны"))
+                  else case)
+            out = R.render_power(d["base"], d["exp"], case=pc)[0]
+            if d.get("per_unit"):
+                from .units import agree
+                out += f" на {agree(1, d['per_unit'], 'accs')}"
+            return out, "render"
         if t == "diameter":
             # Единица при диаметре стоит в счётной форме: «трубой
             # диаметром пятьдесят миллиметров», «диаметром двадцать пять
@@ -4668,6 +5376,8 @@ class RUNorm:
             tail = (" " + agree(d["value"], d["unit"], "nomn")
                     if d.get("unit") else "")
             return f"диаметром {cardinal(d['value'])}{tail}", "render"
+        if t == "code_cyr":
+            return f"{d['letters']} {cardinal(d['num'])}", "rule_code_cyr"
         if t == "code_abbr":
             # «PS3», «CO2», «WD40», «WPA2», «fb2»: буквенная часть —
             # аббревиатура, читается по знакам, число числительным.
@@ -4678,16 +5388,20 @@ class RUNorm:
             # качества на живом тексте поймала это сразу — «эн оу
             # десять» вместо «номер десять», и это была самая частая
             # ошибка нового правила.
+            raw_num = d.get("raw_num", "")
+            num_s = (R.by_digits(raw_num)
+                     if raw_num.startswith("0") and len(raw_num) > 1
+                     else cardinal(d["num"]))
             if d["letters"].lower() == "no":
                 num = self._inflect_abbr("номер", text, e.start)
-                return f"{num} {cardinal(d['num'])}", "rule_no_number"
+                return f"{num} {num_s}", "rule_no_number"
             letters = " ".join(
                 (LETTER_EN.get(c.lower(), c.lower()) if c.isascii()
                  else LETTER_RU.get(c.upper(), c.lower()))
                 for c in d["letters"])
             if d.get("num_first"):      # «2TB» -> «два ти би»
-                return f"{cardinal(d['num'])} {letters}", "rule_code_abbr"
-            return f"{letters} {cardinal(d['num'])}", "rule_code_abbr"
+                return f"{num_s} {letters}", "rule_code_abbr"
+            return f"{letters} {num_s}", "rule_code_abbr"
         if t == "code":
             # Таблица букв выбирается ПО АЛФАВИТУ самой буквы. Раньше
             # бралась только кириллическая, и латинская в ней не
@@ -4705,7 +5419,12 @@ class RUNorm:
         if t == "season":
             return R.render_season(d["a"], d["b"])[0], "render"
         if t == "zero_lead":
-            return R.render_zero_lead(d["digits"])[0], "render"
+            dig = d["digits"]
+            if (len(dig) == 3 and dig[0] == "0" and dig[1] != "0"
+                    and re.search(r"(?:поезд\w*\s*(?:№\s*)?|\bкурс\s+)$",
+                                  text[max(0, e.start - 24):e.start], re.I)):
+                return f"ноль {cardinal(int(dig[1:]))}", "rule_zero_lead_pair"
+            return R.render_zero_lead(dig)[0], "render"
         if t in ("flight", "zip_pairs"):
             # чтение группами однозначно задано типом — модели тут нечего
             # выбирать, иначе она вернёт «тысяча триста тридцать третий»
@@ -4877,7 +5596,14 @@ class RUNorm:
         sa, sb = d["sa"], d["sb"]
         num_end = d.get("num_end", e.end)
         case = self._slots(text, e.start, num_end, sa)[1]
-        lemma = "процент" if d.get("percent") else d.get("unit")
+        # Двухпадежный предлог перед дробным диапазоном: «на 1—1,5 м» ->
+        # винительный («на один полтора метра»), а не предложный («на одном»).
+        _pw_dr = self._prev_word(text, e.start)
+        if _pw_dr in self.PREP_FRAC_ACCS and case == "loct":
+            case = "accs"
+        lemma = ("процент" if d.get("percent")
+                 else R.SCALES[d["scale"]][1][0] if d.get("scale")
+                 else d.get("unit"))
         nouns = self._nouns_left(text, e.start)
         if nouns and nouns[0].normal_form in self.RANGE_GENT_NOUNS \
                 and case in ("nomn", "accs", "loct"):
@@ -4954,7 +5680,9 @@ class RUNorm:
         # маркируем, как и раньше, ТОЛЬКО первое число: падеж у диапазона
         # общий, а хвост (единица, «%») обязан остаться в контексте
         nt, case, gender, number = self._slots(text, e.start, num_end, str(a))
-        lemma = "процент" if d.get("percent") else d.get("unit")
+        lemma = ("процент" if d.get("percent")
+                 else R.SCALES[d["scale"]][1][0] if d.get("scale")
+                 else d.get("unit"))
         nouns = self._nouns_left(text, e.start)
         noun = nouns[0] if nouns else None
         nlemma = noun.normal_form if noun else None
@@ -4998,6 +5726,11 @@ class RUNorm:
                 return (f"{R.prep_s(oa)} {oa} "
                         f"по {ordinal(b, case='accs', gender=ser)}",
                         "rule_range_abbr")
+
+        # 1г. Счёт / рекорд «a-0» («рекорд 8-0», «в серии 2-0»):
+        # второе число нуль — это не числовой интервал, а счёт.
+        if b == 0 and a > 0 and lemma is None and not years and not d.get("currency"):
+            return f"{cardinal(a)} — ноль", "rule_score_zero"
 
         # 2. Годы: «1853–1856 гг.» — порядковые, как и одиночный год.
         # Порядковое при единице измерения невозможно («10–12%» — это
@@ -5061,9 +5794,21 @@ class RUNorm:
 
         # единица согласуется со ВТОРЫМ числом: «пять–десять процентов»,
         # «один–два метра» — счётную форму задаёт последняя граница
+        if d.get("currency") and case == "loct" \
+                and self._prev_word(text, e.start) in ("в", "во", "на"):
+            case = "accs"
+        if lemma is None and not d.get("currency") and noun is not None \
+                and gender == "neut" and noun.tag.gender == "masc":
+            gender = "masc"
         unit = f" {agree(b, lemma, case)}" if lemma else ""
+        cur_tail = ""
+        if d.get("currency"):
+            cur_forms = R.CURRENCIES.get(d["currency"], R.CURRENCIES["RUB"])[0]
+            cur_tail = " " + (cur_forms[2] if d.get("scale")
+                              else agree(b, cur_forms[0], case))
+            cur_tail += self._per_tail(d)
         return (f"{cardinal(a, case=case, gender=gender)} "
-                f"{cardinal(b, case=case, gender=gender)}{unit}", "render")
+                f"{cardinal(b, case=case, gender=gender)}{unit}{cur_tail}", "render")
 
     # ------------------------------------------------------- слова/сокращения
     def _multi_pass(self, text, taken, edits):
@@ -5083,12 +5828,144 @@ class RUNorm:
                          or (j < len(text) and pat[-1].isalpha()
                              and text[j].isalpha()))
                 if not glued and not any(taken[i:j]):
+                    rep_use = rep
+                    if pat == "кВт·ч":
+                        pw = self._prev_word(text, i)
+                        if pw in ("за", "один", "каждый"):
+                            rep_use = "киловатт-час"
+                        elif pw in ("каждом", "одном", "в", "на"):
+                            rep_use = "киловатт-часе"
+                        elif pw in ("с", "от", "до", "из", "одного", "каждого"):
+                            rep_use = "киловатт-часа"
+                    elif pat == "кв. м":
+                        pw = self._prev_word(text, i)
+                        if pw in ("за", "один", "каждый"):
+                            rep_use = "квадратный метр"
+                        elif pw in ("с", "от", "до", "из", "одного", "каждого"):
+                            rep_use = "квадратного метра"
+                        elif pw in ("каждом", "одном", "в", "на"):
+                            rep_use = "квадратном метре"
                     for k in range(i, j):
                         taken[k] = True
-                    edits.append(Edit(i, j, m.group(), rep, "multi_unit"))
+                    edits.append(Edit(i, j, m.group(), rep_use, "multi_unit"))
 
     def _multi_abbr_pass(self, text, taken, edits):
         """Сокращения с точкой внутри: «и т. д.», «к.м.н.», «55 с.ш.»."""
+        # Диапазон дней недели: «пн–пт» -> «с понедельника по пятницу»,
+        # «сб–вс» -> «с субботы по воскресенье». Если «с/со» уже стоит слева,
+        # предлог не удваиваем.
+        _WD_GENT = {"пн": "понедельника", "вт": "вторника", "ср": "среды",
+                    "чт": "четверга", "пт": "пятницы", "сб": "субботы",
+                    "вс": "воскресенья"}
+        _WD_ACCS = {"пн": "понедельник", "вт": "вторник", "ср": "среду",
+                    "чт": "четверг", "пт": "пятницу", "сб": "субботу",
+                    "вс": "воскресенье"}
+        for m in re.finditer(
+                r"(?<![А-Яа-яЁё])(пн|вт|ср|чт|пт|сб|вс)\s*[–—-]\s*"
+                r"(пн|вт|ср|чт|пт|сб|вс)(?![А-Яа-яЁё])", text, re.I):
+            i, j = m.span()
+            if any(taken[i:j]):
+                continue
+            d1, d2 = m.group(1).lower(), m.group(2).lower()
+            if d1 == d2:
+                continue
+            for k in range(i, j):
+                taken[k] = True
+            has_s = bool(re.search(r"\bсо?\s+$", text[max(0, i - 6):i], re.I))
+            prep = "" if has_s else ("со " if d1 == "вт" else "с ")
+            rep = f"{prep}{_WD_GENT[d1]} по {_WD_ACCS[d2]}"
+            if m.group(1)[0].isupper() and not has_s:
+                rep = rep[0].upper() + rep[1:]
+            edits.append(Edit(i, j, m.group(), rep, "rule_weekday_range"))
+        # «тел. +7 (...)», «тел. 31-70-02»: перед номером телефона падеж
+        # задаётся предлогом слева («по тел.» -> «телефону», иначе «телефон»).
+        for m in re.finditer(
+                r"(?<![А-Яа-яЁё])(тел\.)(?=\s+(?:\+?\d|\(\d))", text, re.I):
+            i, j = m.span()
+            if any(taken[i:j]):
+                continue
+            pw = self._prev_word(text, i)
+            if pw == "по":
+                rep = "телефону"
+            elif pw in ("номер", "номера", "номеру", "от", "до", "без", "для"):
+                rep = "телефона"
+            else:
+                rep = "телефон"
+            if m.group(1)[0].isupper():
+                rep = rep[0].upper() + rep[1:]
+            for k in range(i, j):
+                taken[k] = True
+            edits.append(Edit(i, j, m.group(), rep, "rule_tel"))
+        # «B2B» / «B2C» -> «би ту би» / «би ту си».
+        for m in re.finditer(r"(?<![A-Za-z0-9])(B2[BC])(?![A-Za-z0-9])", text):
+            i, j = m.span()
+            if any(taken[i:j]):
+                continue
+            for k in range(i, j):
+                taken[k] = True
+            rep = "би ту би" if m.group(1) == "B2B" else "би ту си"
+            edits.append(Edit(i, j, m.group(), rep, "rule_b2x"))
+        # Самостоятельный знак «%» между пробелами («В % от ВВП» -> «В процентах»).
+        for m in re.finditer(r"(?<=\s)%(?=\s|[.,;:!?)]|$)", text):
+            i, j = m.span()
+            if any(taken[i:j]):
+                continue
+            pw = self._prev_word(text, i)
+            if pw not in ("в", "во"):
+                continue
+            for k in range(i, j):
+                taken[k] = True
+            edits.append(Edit(i, j, m.group(), "процентах", "rule_bare_pct"))
+        # Самостоятельный знак валюты сразу после масштабного слова
+        # («на не одну тыс. $», «несколько млн ₽»): в сущности не вошёл,
+        # потому что слева слово, а не цифра.
+        _CUR_GEN_PL = {"$": "долларов", "€": "евро", "£": "фунтов",
+                       "₽": "рублей", "₴": "гривен", "₸": "тенге"}
+        for m in re.finditer(
+                r"(?<=\s)([₽$€£₴₸])(?=\s|[.,;:!?)]|$)", text):
+            i, j = m.span()
+            if any(taken[i:j]):
+                continue
+            if re.search(r"\b(?:тыс\.?|тысяч\w*|млн\.?|миллион\w*|млрд\.?|"
+                         r"миллиард\w*|трлн\.?|триллион\w*)\s+$",
+                         text[max(0, i - 20):i], re.I):
+                for k in range(i, j):
+                    taken[k] = True
+                edits.append(Edit(i, j, m.group(),
+                                  _CUR_GEN_PL[m.group(1)], "rule_bare_cur"))
+        # «з/п» = зарплата: падеж выбирает читатель («з/п 180 тыс.» ->
+        # «зарплата», «пересмотрят ли з/п» -> «зарплату»).
+        for m in re.finditer(r"(?<![А-Яа-яЁё])з\s*/\s*п(?![А-Яа-яЁё])",
+                             text, re.I):
+            i, j = m.span()
+            if any(taken[i:j]):
+                continue
+            for k in range(i, j):
+                taken[k] = True
+            cands = ["зарплата", "зарплаты", "зарплате", "зарплату", "зарплатой"]
+            word, score = self._judge(text, i, j, m.group(), cands, task=0)
+            edits.append(Edit(i, j, m.group(), word, "abbr_zp", score, by="model"))
+        # «ж/д» = железнодорожный: согласуется с существительным справа
+        # («до ж/д вокзала» -> «до железнодорожного вокзала»).
+        for m in re.finditer(r"(?<![А-Яа-яЁё])ж\s*/\s*д(?![А-Яа-яЁё])",
+                             text, re.I):
+            i, j = m.span()
+            if any(taken[i:j]):
+                continue
+            for k in range(i, j):
+                taken[k] = True
+            cands = ["железнодорожный", "железнодорожного", "железнодорожному",
+                     "железнодорожным", "железнодорожном",
+                     "железнодорожная", "железнодорожной", "железнодорожную",
+                     "железнодорожное", "железнодорожные", "железнодорожных",
+                     "железнодорожными"]
+            mn = re.match(r"[  ]*([а-яё]{3,})\b(?![.\w])", text[j:])
+            if mn:
+                ag = _agreeing_adjf(cands, mn.group(1))
+                if ag:
+                    cands = ag
+            word, score = self._judge(text, i, j, m.group(), cands, task=0)
+            edits.append(Edit(i, j, m.group(), word, "abbr_zhd", score, by="model"))
         for rx, rep, need_num in MULTI_ABBR:
             for m in rx.finditer(text):
                 i, j = m.span()
@@ -5509,6 +6386,10 @@ class RUNorm:
                 word, score = self._judge(text, s, e0, w, cands, task=0)
                 edits.append(Edit(s, e0, w, word, "abbr_hyph", score, by="model"))
                 continue
+            # Дефисное междометие из повторяющейся буквы («м-м-м.», «а-а-а.»)
+            # — не сокращение.
+            if re.fullmatch(r"([а-яё])(?:-\1)+\.?", w.lower()):
+                continue
             if k in self.abbr_ambig and w.endswith("."):
                 # сокращение-классификатор перед номером: падеж задан
                 # управлением, модели оставляем только выбор смысла
@@ -5525,6 +6406,19 @@ class RUNorm:
                 # страницей и строением читателю нечего. Форму внутри
                 # смысла он по-прежнему выбирает сам.
                 lemma = _ctx_lemma(k, text)
+                # «и др.» = «и другие/других/...», никогда не «и доктора» и
+                # только множественное число.
+                if k == "др" and re.search(r"\bи\s+$", text[:s], re.I):
+                    cands = [c for c in cands
+                             if c.lower() in ("другие", "других", "другим", "другими")] or cands
+                    lemma = "другой"
+                # «(англ. ...)», «с англ.» = «английский», не «англоязычный».
+                if k == "англ" and re.search(r"\(\s*$", text[:s]):
+                    edits.append(Edit(s, e0, w, "английское", "rule_paren_angl"))
+                    continue
+                if k == "англ" and re.search(r"(?:[({\[]|\bс\s+|\bна\s+)$",
+                                             text[:s], re.I):
+                    lemma = "английский"
                 if lemma:
                     cands = [c for c in cands if lemma in _lemmas(c)] or cands
                 # Перед словом сокращение — определение или голова группы,
@@ -5628,9 +6522,49 @@ class RUNorm:
             edits.append(Edit(s, e0, w, LETTER_TECH.get(w.lower(), w.lower()),
                               "latin_letter_ru", nocap=True))
             return
+        # Химическая формула в CamelCase («MoO», «MoCl», «NaCl», «FeCl»,
+        # «CuSO», «CaCO», «NaOH», «HCl»): 2+ заглавных буквы, смешанный
+        # регистр, каждый кусок [A-Z][a-z]? — символ хим. элемента. Словарь
+        # иначе читает «MoO» как «му», а тэггер — «MoCl» как «мокл».
+        if (2 <= len(w) <= 6 and sum(ch.isupper() for ch in w) >= 2
+                and any(ch.islower() for ch in w)):
+            _CHEM_ELEMS = {
+                "H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne", "Na",
+                "Mg", "Al", "Si", "P", "S", "Cl", "Ar", "K", "Ca", "Sc", "Ti",
+                "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn", "Ga", "Ge",
+                "As", "Se", "Br", "Kr", "Rb", "Sr", "Y", "Zr", "Nb", "Mo",
+                "Tc", "Ru", "Rh", "Pd", "Ag", "Cd", "In", "Sn", "Sb", "Te",
+                "I", "Xe", "Cs", "Ba", "La", "Ce", "Nd", "Sm", "Eu", "Gd",
+                "W", "Re", "Os", "Ir", "Pt", "Au", "Hg", "Tl", "Pb", "Bi",
+                "Po", "Ra", "Th", "U", "Pu",
+            }
+            _parts = re.findall(r"[A-Z][a-z]?", w)
+            if "".join(_parts) == w and all(p in _CHEM_ELEMS for p in _parts):
+                spelled = " ".join(LETTER_EN.get(ch.lower(), ch.lower())
+                                   for ch in w)
+                edits.append(Edit(s, e0, w, spelled, "latin_chem"))
+                return
         if k in self.latin:
             edits.append(Edit(s, e0, w, self.latin[k], "latin_dict"))
             return
+        # Латинские слова через дефис («computer-integrated», «Nanameue-P»,
+        # «PIWI-LIKE», «SDS-plus», «CR-V», «X-Trail»): читаем части порознь
+        # и сохраняем дефис, чтобы не терять словарные чтения и литеры.
+        if "-" in w:
+            _hp = w.split("-")
+            if len(_hp) >= 2 and all(p.isascii() and p.isalpha() for p in _hp):
+                _sr = []
+                for p in _hp:
+                    _se = []
+                    self._latin_edit(p, 0, len(p), _se, "")
+                    if _se:
+                        _sr.append(_se[0].after)
+                    else:
+                        _sr = None
+                        break
+                if _sr:
+                    edits.append(Edit(s, e0, w, "-".join(_sr), "latin_hyph"))
+                    return
         # Чистолатинские ДВОЙНИКИ: «ABOCb» — это «АВОСЬ», набранное
         # латиницей целиком, и смешанная ветка его не видела (там нужна
         # хоть одна кириллическая буква). Порог в 4 буквы отсекает
@@ -5646,7 +6580,7 @@ class RUNorm:
         # но читаются по буквам
         if (w.isupper() and 4 <= len(w) <= 6
                 and _caps_pronounceable(w)
-                and (self.tag is not None or self.ctc is not None)):
+                and (self._ensure_tag() or self.ctc is not None)):
             # Произносимая ВЕРСАЛЬ — слово, а не аббревиатура: «NURA»,
             # «NASA», «OPEC» читают «нура», «наса», «опек», и побуквенное
             # «эн ю ар эй» на нике звучит нелепо (вычитка книг, 6
@@ -5667,7 +6601,7 @@ class RUNorm:
             # выдавал мусор: «ppm» -> «ипими».
             spelled = " ".join(LETTER_EN.get(c, c) for c in w.lower())
             edits.append(Edit(s, e0, w, spelled, "latin_letters"))
-        elif len(w) >= 3 and (self.tag is not None or self.ctc is not None):
+        elif len(w) >= 3 and (self._ensure_tag() or self.ctc is not None):
             if self.tag is not None:
                 read, mod = self._tag_read(w), "latin_tag"
             else:
@@ -5750,9 +6684,9 @@ class RUNorm:
                 return c
         return next(iter(allowed))
 
-    def load(self, model_size="big", device=None, workdir=None,
-             threads=None):
-        """Совместимость с RUNorm v1: там модели грузились этим вызовом.
+    def load(self, model_size=None, device=None, workdir=None,
+             threads=None, model=None):
+        """Совместимость с RUNorm v1 + переключение моделей `base` / `lite`.
 
         Код, написанный под v1, выглядит так:
 
@@ -5761,38 +6695,67 @@ class RUNorm:
             normalizer.load(model_size="big", device="cpu")
             print(normalizer.norm(text))
 
-        В v2 загрузка идёт в конструкторе, поэтому здесь остаётся
-        принять аргументы и вернуть себя. `model_size` у v2 один —
-        аргумент принимается и не делает ничего, чтобы старый вызов не
-        падал. `device` и `workdir` применяются: первый переключает
-        устройство, второй задаёт корень с `data/` и `models/`.
+        В v2.1 поддерживаются две модели:
+        * `base` (алиасы `model_size="base" | "big" | "medium"`) —
+          RuModernBERT ONNX, максимальная точность;
+        * `lite` (алиасы `model_size="lite" | "small" | "fast"`) —
+          дистиллированная 11 МБ INT8-модель на чистом NumPy.
 
-        `threads` — сколько ядер занимать. У v1 такого аргумента не
-        было, добавлен сверх него: по умолчанию пакет берёт четыре
-        ядра, а не все, иначе препроцессор TTS занимает машину целиком.
+        `device`, `workdir` и `threads` применяются; при смене модели,
+        устройства или каталога весов веса перегружаются.
 
-        Возвращает себя, так что `RUNorm().load()` тоже работает.
+        Возвращает себя, так что `RUNorm().load(model_size="lite")`
+        тоже работает.
         """
         if threads is not None:
             self.threads = max(1, int(threads))
-            try:
-                import torch
-                torch.set_num_threads(self.threads)
-            except Exception:
-                pass
-        if workdir is not None or (device is not None and device != self.device):
-            kw = dict(device=device or self.device, ml=self.clf is not None
-                      or self.clf_onnx is not None,
+            if self.torch is not None:
+                try:
+                    self.torch.set_num_threads(self.threads)
+                except Exception:
+                    pass
+        target_model = self.model
+        if model is not None:
+            target_model = self._resolve_model(model=model)
+        elif model_size is not None:
+            ms = str(model_size).strip().lower()
+            if ms in ("lite", "small", "fast"):
+                target_model = "lite"
+            elif ms in ("base", "big", "medium"):
+                target_model = "base"
+        need_reload = (
+            workdir is not None
+            or (device is not None and device != self.device)
+            or target_model != self.model
+            or (not self._ml and (model is not None or model_size is not None))
+        )
+        if need_reload:
+            ml_flag = (True if (model is not None or model_size is not None)
+                       else (self._ml or self.clf is not None
+                             or self.clf_onnx is not None
+                             or self.fast_clf is not None))
+            kw = dict(device=device or self.device, ml=ml_flag,
                       onnx=self.prefer_onnx, threads=self.threads,
                       policy=self.policy, ort_pool=self.ort_pool,
-                      batch_slots=self.batch_slots)
-            fresh = type(self)(root=workdir, **kw)
+                      batch_slots=self.batch_slots, model=target_model)
+            fresh = type(self)(
+                root=workdir if workdir is not None else self._root, **kw)
             self.__dict__.update(fresh.__dict__)
         return self
 
     def normalize(self, text):
         """Синоним `norm`: так метод зовут в половине чужих обёрток."""
         return self.norm(text)
+
+    def _acronym_pass(self, text, taken, edits):
+        """Раскрытие/фонетика кириллических аббревиатур по policy["acronyms"]."""
+        mode = self.policy.get("acronyms", "keep")
+        if mode == "keep":
+            return
+        from .acronyms import expand_acronyms
+        morph = self._m()
+        for i, j, before, after, mod in expand_acronyms(text, taken, mode, morph):
+            edits.append(Edit(i, j, before, after, mod, nocap=True))
 
     def norm(self, text):
         edits = []
@@ -5851,6 +6814,7 @@ class RUNorm:
                                   by="model" if by_model else "rule"))
         self._multi_pass(text, taken, edits)
         self._words_pass(text, taken, edits)
+        self._acronym_pass(text, taken, edits)
         self._school_chapter_order(text, edits)
         if self.policy.get("omit_one_thousand"):
             for ed in edits:
@@ -5903,6 +6867,8 @@ class RUNorm:
                   and re.match(r"\s+[А-ЯЁ]", right)
                   and (ed.module in HEAD_DOT_MODULES
                        or RE_ENUM_CLOSER.match(ed.before.strip())
+                       or (ed.before.strip().lower() == "др."
+                           and re.search(r"\bи\s+$", text[:ed.start], re.I))
                        or (ed.module in CENTURY_DOT_MODULES
                            and RE_CAP_FUNC_RIGHT.match(right))
                        or (ed.module in SENTENCE_DOT_MODULES
@@ -5918,7 +6884,8 @@ class RUNorm:
             if (RE_CAP_SRC.match(ed.before) and not ed.nocap) \
                     or not left.strip() or (
                     re.search(r"(?:^|[.!?…])\s*$", left)
-                    and not self._abbr_dot_left(left)):
+                    and not self._abbr_dot_left(left)
+                    and not re.search(r"\d…\s*$", left)):
                 rep = rep[:1].upper() + rep[1:] if rep else rep
             out = left + rep + right
         return Result(out, sorted(edits, key=lambda x: x.start))

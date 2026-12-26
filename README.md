@@ -6,7 +6,9 @@
 ```python
 from runorm import RUNorm
 
-rn = RUNorm()
+rn = RUNorm()                 # модель base (RuModernBERT ONNX, по умолчанию)
+rn_lite = RUNorm(model="lite") # модель lite (11 МБ INT8, чистый NumPy)
+
 print(rn.norm("Заплатил 15 450 ₽ за ремонт 14.03, чек № 48217."))
 # Заплатил пятнадцать тысяч четыреста пятьдесят рублей за ремонт
 # четырнадцатого марта, чек номер сорок восемь тысяч двести семнадцать.
@@ -17,6 +19,25 @@ print(rn.norm("Заплатил 15 450 ₽ за ремонт 14.03, чек № 4
 список правок (`before`, `after`, `module`, `score`), `.text` — тот же
 текст явным полем.
 
+### Модели: `base` и `lite`
+
+Начиная с **v2.1**, инференс полностью отвязан от `torch` и `transformers`
+(чистый Python `ByteBPE` + ONNXRuntime / NumPy) и доступен в двух вариантах:
+
+| модель | движок | веса | RAM (VmRSS) | холодный старт | скорость (Live 501) | домены 12 800 (policy) |
+|---|---|---:|---:|---:|---:|---:|
+| **`base`** | ONNX (`RuModernBERT`) | ~303 МБ | ~553 МБ | ~1,7 с | ~24,4 мс/стр (4 пот.) | **91,24%** (11 679) |
+| **`lite`** | чистый NumPy (INT8) | **11,2 МБ** | **~158 МБ** | **~0,7 с** | **~8,0 мс/стр** (p50 5,3 мс, 1 пот.) | **90,87%** (11 631) |
+| `ml=False` | правила + словари | 0 МБ | ~90 МБ | ~0,2 с | ~0,6 мс/стр (1 пот.) | ~78% |
+
+* **`base`** (`RUNorm()` или `RUNorm(model="base")`) — максимальная точность
+  (на живом корпусе 501 строка: **93,6%** строк без ошибок, **98,2%**
+  сущностей верно, **0** порч текста).
+* **`lite`** (`RUNorm(model="lite")`) — дистиллированная 11 МБ INT8-модель
+  на чистом NumPy (без `onnxruntime`, `torch` и `transformers`): всего
+  −0,37 п.п. от `base` на 12 800 доменах при в 3× более быстром инференсе и
+  в 3,5× меньшем потреблении памяти.
+
 ### Код под RUNorm v1 работает без правок
 
 ```python
@@ -24,25 +45,36 @@ from runorm import RUNorm
 
 normalizer = RUNorm()
 normalizer.load(model_size="big", device="cpu", workdir="./local_cache")
+# либо лёгкая модель через v1-интерфейс:
+# normalizer.load(model_size="lite")
 print(normalizer.norm(text))
 ```
 
-`load()` принимает прежние аргументы: `device` и `workdir` применяются,
-`model_size` у v2 один и аргумент просто не делает ничего. Загрузка при
-этом идёт в конструкторе, так что `load()` можно и не звать.
-
-**Статус: ранняя разработка.** Прототип пайплайна работает, API не
-заморожен.
+`load()` принимает прежние аргументы: `model_size="lite"` / `"small"`
+переключает на модель `lite`, `model_size="base"` / `"big"` — на `base`,
+`device`, `workdir` и `threads` применяются. Загрузка при этом идёт в
+конструкторе, так что в новом коде достаточно `RUNorm(model="lite")`.
 
 ## Установка
 
-Колесо собирается на месте:
+```bash
+pip install runorm                 # только правила: pymorphy3 и словари, ~10 МБ
+pip install 'runorm[lite]'         # + модель lite (11 МБ INT8, только NumPy)
+pip install 'runorm[ml]'           # + модель base (ONNXRuntime + NumPy, без torch)
+pip install 'runorm[lite,download]' # + автодокачка весов с Hugging Face
+```
+
+Или из локального колеса:
 
 ```bash
 python -m build --wheel
-pip install dist/runorm-*.whl          # правила: pymorphy3 и словари, ~10 МБ
-pip install 'dist/runorm-*.whl[ml,onnx]'   # + модели: torch, transformers
+pip install 'dist/runorm-*.whl[lite]'   # лёгкая модель lite (только NumPy)
+pip install 'dist/runorm-*.whl[ml]'     # полная модель base (ONNX + NumPy)
 ```
+
+> Зависимости `torch` и `transformers` больше **не нужны** для инференса ни
+> в `base`, ни в `lite` — они вынесены в экстра `runorm[train]` только для
+> обучения и экспорта весов.
 
 Словари (латиница, сокращения) лежат **в колесе** — поэтому режим
 правил работает сразу после установки и является законным рабочим
@@ -75,13 +107,16 @@ RUNorm(ml=False).norm("Дом 5 кв. 12").text   # только правила 
 
 ```bash
 runorm "Заплатил 15 450 ₽ за ремонт 14.03."
-cat script.txt | runorm > script.norm.txt      # модели грузятся один раз
+runorm --model lite "Заплатил 15 450 ₽ за ремонт 14.03."
+cat script.txt | runorm --model lite > script.norm.txt
 runorm --edits "Тариф 2,89 ₽/кВт·ч"            # что и каким правилом прочитано
+runorm --acronyms expand "По данным МВД и СНГ." # раскрытие аббревиатур
 runorm --no-ml --threads 2 "Дом 5 кв. 12"      # без моделей, потолок потоков
 runorm --decimal-style short --no-celsius-scale "4,6 кг при 20 °C"
 ```
 
-Без аргументов читает stdin построчно: пустая строка остаётся пустой,
+Модель можно выбрать и через переменную окружения `RUNORM_MODEL=lite` (или
+`base`). Без аргументов читает stdin построчно: пустая строка остаётся пустой,
 модели грузятся один раз на весь поток. `--root` указывает каталог, где
 лежат рабочие `models/` и `data/` — для запуска из репозитория.
 
@@ -94,9 +129,10 @@ runorm --decimal-style short --no-celsius-scale "4,6 кг при 20 °C"
 | `decimal_style` | `full` | «четыре целых шесть десятых» / `short`: «четыре и шесть» |
 | `celsius_scale` | `True` | «двадцать градусов цельсия» / «двадцать градусов» |
 | `omit_one_thousand` | `True` | «тысяча двести рублей», без «одна» |
+| `acronyms` | `keep` | кириллические аббревиатуры: `keep` («СНГ»), `phonetic` («эс эн гэ»), `expand` («Содружества Независимых Государств») |
 
 ```python
-RUNorm(policy={"decimal_style": "short", "celsius_scale": False})
+RUNorm(model="lite", policy={"decimal_style": "short", "acronyms": "expand"})
 ```
 
 ## Как устроено
@@ -182,12 +218,15 @@ RUNorm(policy={"decimal_style": "short", "celsius_scale": False})
 ## Разработка
 
 ```bash
-python -m venv .venv && .venv/bin/pip install -e '.[ml,onnx,dev]'
-.venv/bin/python -m pytest tests/          # юнит-тесты правил
+python -m venv .venv && .venv/bin/pip install -e '.[ml,dev]'
+# либо лёгкая установка только под lite:
+# .venv/bin/pip install -e '.[lite,dev]'
+.venv/bin/python -m pytest tests/          # юнит-тесты правил и моделей
 .venv/bin/python tools/run_golden.py       # регрессия пайплайна
 .venv/bin/python tools/eval_domains.py     # доменный прогон, 54 домена
 .venv/bin/python tools/eval_live.py        # живой текст, 501 строка
-.venv/bin/python tools/demo.py             # демо в браузере
+.venv/bin/python tools/demo.py             # демо в браузере (base / lite / rules)
+.venv/bin/python tools/demo.py --model lite
 ```
 
 Скрипты из `tools/` запускаются из корня репозитория и берут рабочие
@@ -208,13 +247,13 @@ python -m venv .venv && .venv/bin/pip install -e '.[ml,onnx,dev]'
 **Живой текст** — 501 строка настоящего текста с ручной разметкой
 ОШИБОК по сущностям: 1090 сущностей.
 
-| мера | значение |
-|---|---:|
-| домены, строк целиком | 10 790 / 12 800 (84,3%) |
-| домены, без спорных политик | 11 370 / 12 800 (88,8%) |
-| живой текст, сущностей верно | 953 / 1090 (87,4%) |
-| живой текст, строк без ошибок | 431 / 501 (86,0%) |
-| живой текст, порча исходного текста | 1 строка из 501 (0,2%) |
+| мера | `base` (v2.1) | `lite` (v2.1) | v2.0.4 |
+|---|---:|---:|---:|
+| домены 12 800, без спорных политик | **11 679 (91,24%)** | **11 631 (90,87%)** | 11 370 (88,8%) |
+| живой текст, сущностей верно | **1 070 / 1 090 (98,2%)** | — | 953 / 1 090 (87,4%) |
+| живой текст, строк без ошибок | **469 / 501 (93,6%)** | — | 431 / 501 (86,0%) |
+| живой текст, порча исходного текста | **0 / 501 (0,0%)** | — | 1 / 501 (0,2%) |
+| golden-набор | **73 / 73 (100%)** | **70 / 73 (95,9%)** | 73 / 73 (100%) |
 
 ### Сравнение с другими нормализаторами
 

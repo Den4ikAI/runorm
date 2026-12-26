@@ -17,6 +17,9 @@ def main(argv=None):
                     help="текст; без аргументов читает stdin построчно")
     ap.add_argument("--root", default=".",
                     help="каталог с models/ и data/ (по умолчанию текущий)")
+    ap.add_argument("--model", choices=("base", "lite"), default=None,
+                    help="модель: base (RuModernBERT ONNX, по умолчанию) или "
+                         "lite (11 МБ INT8, только NumPy)")
     ap.add_argument("--no-ml", action="store_true",
                     help="только правила, без моделей")
     ap.add_argument("--threads", type=int, default=4,
@@ -27,15 +30,19 @@ def main(argv=None):
                          "short: «четыре и шесть»")
     ap.add_argument("--no-celsius-scale", action="store_true",
                     help="«°C» читать как «градусов», без «цельсия»")
+    ap.add_argument("--acronyms", choices=("keep", "phonetic", "expand"),
+                    default="keep",
+                    help="кириллические аббревиатуры: keep, phonetic, expand")
     ap.add_argument("--edits", action="store_true",
                     help="печатать правки: было, стало, правило")
     args = ap.parse_args(argv)
 
     from .pipeline import RUNorm
     policy = {"decimal_style": args.decimal_style,
-              "celsius_scale": not args.no_celsius_scale}
-    rn = RUNorm(args.root, ml=not args.no_ml, threads=args.threads,
-                policy=policy)
+              "celsius_scale": not args.no_celsius_scale,
+              "acronyms": args.acronyms}
+    rn = RUNorm(args.root, ml=not args.no_ml, model=args.model,
+                threads=args.threads, policy=policy)
 
     def run(line):
         res = rn.norm(line)

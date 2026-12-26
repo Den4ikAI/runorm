@@ -1,7 +1,7 @@
 [project]
 name = "runorm"
-version = "2.0.4"
-description = "RUNorm v2 — нормализация русского текста перед синтезом речи: правила + компактный классификатор"
+version = "2.1.0"
+description = "RUNorm v2 — нормализация русского текста перед синтезом речи: правила + компактные модели base/lite"
 readme = "README.md"
 requires-python = ">=3.10"
 # SPDX-строкой, а не таблицей: таблица объявлена устаревшей и с
@@ -17,17 +17,30 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Нейросетевая часть. Выделена отдельно намеренно: правила работают и
-# без неё (ml=False), а torch с transformers тянут за собой несколько
-# гигабайт, которых человек, зашедший «посмотреть», не ждёт.
-ml = [
-    "torch>=2.0",
-    "transformers>=4.40",
+# Лёгкая дистиллированная модель lite (11 МБ INT8, только NumPy —
+# без onnxruntime, torch и transformers).
+lite = [
     "numpy",
 ]
-# Быстрый путь классификатора: int8-граф вместо torch.
+# Полная модель base (как в RUAccent v2): чистый ONNX + NumPy +
+# питоновский ByteBPE, без torch и transformers.
+ml = [
+    "onnxruntime",
+    "numpy",
+]
+# Синоним [ml] для обратной совместимости.
 onnx = [
     "onnxruntime",
+    "numpy",
+]
+# Синоним [lite] для обратной совместимости.
+fast = [
+    "numpy",
+]
+# Только для обучения / экспорта весов из .pt.
+train = [
+    "torch>=2.0",
+    "transformers>=4.40",
     "numpy",
 ]
 download = [
