@@ -144,11 +144,12 @@ def test_reader_onnx_backbone_and_heads_compatible(rn_base):
 
 # ----------------------------------------------------------- lite INT8 npz
 def test_lite_npz_matches_heads():
-    """Веса lite (`fast_clf.npz` и `fast_reader.npz`) целы и совпадают с HEADS."""
-    _need("fast_clf/fast_clf.npz")
-    _need("fast_reader/fast_reader.npz")
+    """Веса lite (`lite_v2/*.npz` с Cross-Attention) целы и совпадают с HEADS."""
+    _need("lite_v2/fast_clf.npz")
+    _need("lite_v2/fast_reader.npz")
     rn = RUNorm(str(ROOT), ml=True, model="lite")
     assert rn.fast_clf is not None and rn.fast_reader is not None
+    assert "xa_q.weight" in rn.fast_reader.w, "Ожидались веса lite_v2 с Cross-Attention"
     for head, vocab in HEADS.items():
         if head in rn.fast_clf._heads:
             wt, b = rn.fast_clf._heads[head]

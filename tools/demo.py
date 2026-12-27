@@ -118,7 +118,7 @@ PAGE = """<!doctype html>
   <h1>RUNorm v2.1 — нормализация</h1>
   <div class="seg" id="models" title="Выбор модели">
     <button type="button" data-model="base">base · ONNX</button>
-    <button type="button" data-model="lite">lite · 11 МБ</button>
+    <button type="button" data-model="lite">lite · 15 МБ</button>
     <button type="button" data-model="rules">rules · без ML</button>
   </div>
 </div>
@@ -368,7 +368,7 @@ def main():
 
     engine = Engine(args.root)
     print(f"загружаю модель {args.model}…", flush=True)
-    engine.get(args.model)
+    engine.norm("Тест 12 ст. УК РФ.", model=args.model)
     srv = ThreadingHTTPServer(
         (args.host, args.port),
         make_handler(engine, default_model=args.model, logpath=args.log))

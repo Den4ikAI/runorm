@@ -1243,8 +1243,8 @@ class RUNorm:
     #: запасным: у людей уже лежат его веса, и пайплайн не должен
     #: разваливаться от того, что рядом нет нового файла.
     MODELS = ("base", "lite")
-    LITE_CLF_DIRS = ("fast_clf", "lite")
-    LITE_READER_DIRS = ("fast_reader", "lite")
+    LITE_CLF_DIRS = ("lite_v2", "fast_clf", "lite")
+    LITE_READER_DIRS = ("lite_v2", "fast_reader", "lite")
     TAG_DIRS = ("tag_translit",)
     CTC_DIRS = ("ctc_b_nodict", "ctc_b_dict", "ctc_translit_v2",
                 "ctc_s_nodict", "ctc_translit")
@@ -1566,7 +1566,7 @@ class RUNorm:
             try:
                 base = assets.ensure_models(
                     root,
-                    required=(self.LITE_CLF_DIRS, self.LITE_READER_DIRS),
+                    required=(("lite_v2",),),
                     include_onnx=False,
                     file_glob="*.npz")
             except FileNotFoundError as exc:
@@ -1589,12 +1589,14 @@ class RUNorm:
                     return p
             return None
 
-        fc_path = _pick(env_fc, ("fast_clf/fast_clf.npz",
+        fc_path = _pick(env_fc, ("lite_v2/fast_clf.npz",
+                                 "fast_clf/fast_clf.npz",
                                  "lite/fast_clf.npz", "lite/clf.npz"))
         if fc_path is not None:
             self.fast_clf = NumpySlotNet(fc_path)
 
-        fr_path = _pick(env_fr, ("fast_reader/fast_reader.npz",
+        fr_path = _pick(env_fr, ("lite_v2/fast_reader.npz",
+                                 "fast_reader/fast_reader.npz",
                                  "lite/fast_reader.npz", "lite/reader.npz"))
         if fr_path is not None:
             self.fast_reader = NumpyReaderNet(fr_path)

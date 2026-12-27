@@ -311,8 +311,8 @@ def _build_torch_classes():
             self.place_norm = RMSNorm(out_dim)
             self.drop = nn.Dropout(dropout)
 
-        def forward(self, ids):
-            # ids: (B, 25, 5)
+        def encode_seq(self, ids):
+            # ids: (B, 25, 5) -> (x: (B, 25, d), pad_mask: (B, 25))
             pad_mask = ids[:, :, 0] == 0
             x = torch.cat([t(ids[:, :, i]) for i, t in enumerate(self.tables)], -1)
             x = F.gelu(self.in_norm(self.in_proj(x)))
@@ -322,6 +322,9 @@ def _build_torch_classes():
             for blk in self.blocks:
                 x = blk(x, pad_mask)
             x = self.final_norm(x)
+            return x, pad_mask
+
+        def pool_seq(self, x, pad_mask):
             w = self.attn_pool(x).squeeze(-1).masked_fill(pad_mask, -1e4).softmax(-1)
             pooled = (x * w.unsqueeze(-1)).sum(1)
             span_cat = torch.cat([
@@ -329,6 +332,10 @@ def _build_torch_classes():
                 x[:, MID + 1], x[:, MID + 2], pooled,
             ], -1)
             return self.drop(F.gelu(self.place_norm(self.place1(span_cat))))
+
+        def forward(self, ids):
+            x, pad_mask = self.encode_seq(ids)
+            return self.pool_seq(x, pad_mask)
 
     class FastSlotNet(nn.Module):
         """Быстрый классификатор слотов (тип, падеж, род, число)."""
@@ -347,11 +354,20 @@ def _build_torch_classes():
             return {h: head(q) for h, head in self.heads.items()}
 
     class FastReaderNet(nn.Module):
-        """Быстрый контекстный скорер кандидатов (задачи abbr=0 и reading=1)."""
+        """Быстрый контекстный скорер кандидатов (задачи abbr=0 и reading=1).
+
+        При `xattn=True` (по умолчанию в v2.2+) каждый кандидат делает
+        полноценный Multi-Head Cross-Attention ко всем 25 токенам контекста
+        (K, V считаются один раз на контекст) + Pre-RMSNorm FFN.
+        """
 
         def __init__(self, d=192, heads=4, ffn=512, layers=2, out_dim=256,
-                     cand_ch=128, inter_dim=128, dropout=0.05):
+                     cand_ch=128, inter_dim=128, dropout=0.05, xattn=False):
             super().__init__()
+            self.d = d
+            self.heads = heads
+            self.dk = d // heads
+            self.use_xattn = bool(xattn)
             self.enc = FastContextEncoder(d, heads, ffn, layers, out_dim, dropout)
             self.proj_abbr = nn.Linear(out_dim, d)
             self.proj_read = nn.Linear(out_dim, d)
@@ -367,20 +383,38 @@ def _build_torch_classes():
             self.c_norm = RMSNorm(d)
             self.c_bias_abbr = nn.Linear(d, 1)
             self.c_bias_read = nn.Linear(d, 1)
-            # Hadamard MLP взаимодействие [q, v, q * v] -> 128 -> 1:
-            # напрямую учит согласование предлог/контекст x окончание кандидата!
-            self.inter1 = nn.Linear(3 * d, inter_dim)
+            if self.use_xattn:
+                # Полноценный Multi-Head Cross-Attention: кандидаты -> все 25 токенов окна
+                self.xa_nq = RMSNorm(d)
+                self.xa_nkv = RMSNorm(d)
+                self.xa_q = nn.Linear(d, d)
+                self.xa_kv = nn.Linear(d, 2 * d)
+                self.xa_o = nn.Linear(d, d)
+                self.xa_nf = RMSNorm(d)
+                self.xa_f1 = nn.Linear(d, ffn)
+                self.xa_f2 = nn.Linear(ffn, d)
+                self.xa_drop = nn.Dropout(dropout)
+                self.inter1 = nn.Linear(4 * d, inter_dim)
+            else:
+                # Hadamard MLP взаимодействие [q, v, q * v] -> inter_dim -> 1
+                self.inter1 = nn.Linear(3 * d, inter_dim)
             self.inter_norm = RMSNorm(inter_dim)
             self.inter_abbr = nn.Linear(inter_dim, 1)
             self.inter_read = nn.Linear(inter_dim, 1)
             self.scale = 1.0 / math.sqrt(d)
 
-        def encode_ctx(self, ids, tasks):
-            q0 = self.enc(ids)
+        def encode_ctx_full(self, ids, tasks):
+            mem, pad_mask = self.enc.encode_seq(ids)
+            q0 = self.enc.pool_seq(mem, pad_mask)
             qa = self.proj_abbr(q0)
             qr = self.proj_read(q0)
             t = tasks.bool().unsqueeze(-1)
-            return self.q_norm(torch.where(t, qr, qa))
+            q = self.q_norm(torch.where(t, qr, qa))
+            return q, mem, pad_mask
+
+        def encode_ctx(self, ids, tasks):
+            q, _, _ = self.encode_ctx_full(ids, tasks)
+            return q
 
         def encode_cands(self, cids, wf):
             # cids: (N, 36), wf: (N, 4)
@@ -402,23 +436,42 @@ def _build_torch_classes():
             v = torch.cat([mean_p, max_p, last_p, w_cat], -1)
             return self.c_norm(self.c_proj(v))
 
-        def forward(self, ids, tasks, cids, wf, gsize):
-            # ids: (G, 25, 5), tasks: (G,), cids: (G*K, 36), wf: (G*K, 4)
-            q = self.encode_ctx(ids, tasks)                    # (G, d)
-            v = self.encode_cands(cids, wf)                    # (G*K, d)
-            G = len(ids)
-            v3 = v.view(G, gsize, -1)
+        def score_from_ctx(self, q, mem, pad_mask, v3, ba, br, tasks):
+            # q: (G, d), mem: (G, L, d), pad_mask: (G, L), v3: (G, K, d)
             q3 = q.unsqueeze(1).expand_as(v3)
             dots = (q3 * v3).sum(-1) * self.scale              # (G, K)
-            ba = self.c_bias_abbr(v).view(G, gsize)
-            br = self.c_bias_read(v).view(G, gsize)
-            # Hadamard-взаимодействие контекста и кандидата
-            h = F.gelu(self.inter_norm(
-                self.inter1(torch.cat([q3, v3, q3 * v3], -1))))
+            if self.use_xattn:
+                G, K, D = v3.shape
+                L = mem.shape[1]
+                # Cross-attention: Q от кандидатов, K/V от всех токенов контекста
+                aq = self.xa_q(self.xa_nq(v3)).view(G, K, self.heads, self.dk).transpose(1, 2)
+                ak, av = self.xa_kv(self.xa_nkv(mem)).chunk(2, -1)
+                ak = ak.view(G, L, self.heads, self.dk).transpose(1, 2)
+                av = av.view(G, L, self.heads, self.dk).transpose(1, 2)
+                att = (aq @ ak.transpose(-1, -2)) / math.sqrt(self.dk)
+                att = att.masked_fill(pad_mask[:, None, None, :], -1e4).softmax(-1)
+                ao = (att @ av).transpose(1, 2).reshape(G, K, D)
+                x_ctx = v3 + self.xa_drop(self.xa_o(ao))
+                x_ctx = x_ctx + self.xa_drop(
+                    self.xa_f2(F.gelu(self.xa_f1(self.xa_nf(x_ctx)))))
+                cat = torch.cat([q3, v3, x_ctx, q3 * x_ctx], -1)
+            else:
+                cat = torch.cat([q3, v3, q3 * v3], -1)
+            h = F.gelu(self.inter_norm(self.inter1(cat)))
             ia = self.inter_abbr(h).squeeze(-1)
             ir = self.inter_read(h).squeeze(-1)
             t = tasks.bool().unsqueeze(-1)
             return dots + torch.where(t, br + ir, ba + ia)
+
+        def forward(self, ids, tasks, cids, wf, gsize):
+            # ids: (G, 25, 5), tasks: (G,), cids: (G*K, 36), wf: (G*K, 4)
+            q, mem, pad_mask = self.encode_ctx_full(ids, tasks)
+            v = self.encode_cands(cids, wf)                    # (G*K, d)
+            G = len(ids)
+            v3 = v.view(G, gsize, -1)
+            ba = self.c_bias_abbr(v).view(G, gsize)
+            br = self.c_bias_read(v).view(G, gsize)
+            return self.score_from_ctx(q, mem, pad_mask, v3, ba, br, tasks)
 
     return FastSlotNet, FastReaderNet
 
@@ -532,8 +585,8 @@ class _NumpyContextEncoder:
         k = self.p + name
         return x @ self._wt[k + ".weight"] + self.w[k + ".bias"]
 
-    def forward(self, ids):
-        # ids: (B, 25, 5)
+    def encode_seq(self, ids):
+        # ids: (B, 25, 5) -> (x: (B, 25, d), pad_mask: (B, 25))
         B, L, _ = ids.shape
         pad_mask = ids[:, :, 0] == 0
         xs = [self._emb(f"{self.p}tables.{i}.weight", ids[:, :, i])
@@ -569,6 +622,9 @@ class _NumpyContextEncoder:
             xn2 = _rmsnorm(x, self.w[self.p + bp + "n2.weight"])
             x = x + self._lin(_gelu(self._lin(xn2, bp + "f1")), bp + "f2")
         x = _rmsnorm(x, self.w[self.p + "final_norm.weight"])
+        return x, pad_mask
+
+    def pool_seq(self, x, pad_mask):
         aw = self._lin(x, "attn_pool")[..., 0]
         aw = np.where(pad_mask, -1e4, aw)
         aw = _softmax(aw, axis=-1)
@@ -579,6 +635,10 @@ class _NumpyContextEncoder:
         ), axis=-1)
         return _gelu(_rmsnorm(self._lin(span_cat, "place1"),
                               self.w[self.p + "place_norm.weight"]))
+
+    def forward(self, ids):
+        x, pad_mask = self.encode_seq(ids)
+        return self.pool_seq(x, pad_mask)
 
 
 class NumpySlotNet:
@@ -685,13 +745,44 @@ class NumpyReaderNet:
     def score(self, marked, cands, task=1):
         """Скоры (np.ndarray float32 формы (len(cands),)) для одного вопроса."""
         ids = encode_window(marked)[None, :, :]
-        q0 = self.enc.forward(ids)[0]
+        mem_b, pad_b = self.enc.encode_seq(ids)
+        q0 = self.enc.pool_seq(mem_b, pad_b)[0]
         pkey = "proj_read" if task else "proj_abbr"
         q = _rmsnorm(q0 @ self._wt[pkey + ".weight"] + self.w[pkey + ".bias"],
                      self.w["q_norm.weight"])
         vs, ba, br = self._get_cands(cands)
         out = (vs @ q) * self.scale + (br if task else ba)
-        if "inter1.weight" in self.w:
+        if "xa_q.weight" in self.w:
+            # Полноценный Multi-Head Cross-Attention: K, V от 25 токенов считаются 1 раз
+            mem = mem_b[0]                                     # (25, d)
+            pad_m = pad_b[0]                                   # (25,)
+            K, D = vs.shape
+            L = mem.shape[0]
+            H = self.enc.heads
+            dk = self.enc.dk
+            aq = (_rmsnorm(vs, self.w["xa_nq.weight"])
+                  @ self._wt["xa_q.weight"] + self.w["xa_q.bias"])
+            aq = aq.reshape(K, H, dk).transpose(1, 0, 2)       # (H, K, dk)
+            akv = (_rmsnorm(mem, self.w["xa_nkv.weight"])
+                   @ self._wt["xa_kv.weight"] + self.w["xa_kv.bias"])
+            ak, av = np.split(akv, 2, axis=-1)
+            ak = ak.reshape(L, H, dk).transpose(1, 0, 2)       # (H, 25, dk)
+            av = av.reshape(L, H, dk).transpose(1, 0, 2)       # (H, 25, dk)
+            att = np.matmul(aq, ak.transpose(0, 2, 1)) * self.enc.inv_sqrt_dk
+            att = np.where(pad_m[None, None, :], -1e4, att)
+            att = _softmax(att, axis=-1)
+            ao = np.matmul(att, av).transpose(1, 0, 2).reshape(K, D)
+            x_ctx = vs + (ao @ self._wt["xa_o.weight"] + self.w["xa_o.bias"])
+            xf = _rmsnorm(x_ctx, self.w["xa_nf.weight"])
+            xf = _gelu(xf @ self._wt["xa_f1.weight"] + self.w["xa_f1.bias"])
+            x_ctx = x_ctx + (xf @ self._wt["xa_f2.weight"] + self.w["xa_f2.bias"])
+            q_rep = np.broadcast_to(q[None, :], vs.shape)
+            cat = np.concatenate((q_rep, vs, x_ctx, q_rep * x_ctx), axis=-1)
+            h = _gelu(_rmsnorm(cat @ self._wt["inter1.weight"] + self.w["inter1.bias"],
+                               self.w["inter_norm.weight"]))
+            ikey = "inter_read" if task else "inter_abbr"
+            out = out + (h @ self._wt[ikey + ".weight"] + self.w[ikey + ".bias"])[:, 0]
+        elif "inter1.weight" in self.w:
             q_rep = np.broadcast_to(q[None, :], vs.shape)
             cat = np.concatenate((q_rep, vs, q_rep * vs), axis=-1)
             h = _gelu(_rmsnorm(cat @ self._wt["inter1.weight"] + self.w["inter1.bias"],

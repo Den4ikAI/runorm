@@ -1,6 +1,6 @@
 [project]
 name = "runorm"
-version = "2.1.0"
+version = "2.1.1"
 description = "RUNorm v2 — нормализация русского текста перед синтезом речи: правила + компактные модели base/lite"
 readme = "README.md"
 requires-python = ">=3.10"
