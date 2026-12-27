@@ -1861,6 +1861,15 @@ class RUNorm:
                     so = self._ort_options(ort)
                     sess = ort.InferenceSession(
                         str(onnx_p), so, providers=["CPUExecutionProvider"])
+                    out_dim = sess.get_outputs()[0].shape[-1]
+                    if isinstance(out_dim, int) and out_dim != len(labels):
+                        import warnings
+                        warnings.warn(
+                            f"RUNorm: рассинхрон {onnx_p.name} ({out_dim} меток) "
+                            f"и {d / 'labels.json'} ({len(labels)} меток) — "
+                            f"обновите кэш моделей из RUNorm/RUNorm_v2.",
+                            stacklevel=3)
+                        raise ValueError("tag_translit ONNX/labels mismatch")
                     self.tag = ("onnx", sess, tag_enc_with, tag_decode_np,
                                 np, idx, labels)
                     self.tag_name = name
