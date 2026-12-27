@@ -8,8 +8,9 @@
 
 Режимы:
   rules   — ml=False, только правила и словари;
-  onnx    — классификатор в ONNX int8, читатель в torch (прод по умолчанию);
-  torch   — оба в torch, для сравнения с ONNX.
+  lite    — дистиллированная 11 МБ INT8-модель (чистый NumPy);
+  base    — полная ONNX-модель (RuModernBERT + ByteBPE, без torch);
+  torch   — запасной torch-путь, для сравнения с ONNX.
 
 Разделение по строкам важно: фраза без чисел и сокращений не доходит до
 моделей вообще (детектор не нашёл кандидатов), и её время — это цена
@@ -111,8 +112,8 @@ def main():
     ap.add_argument("--limit", type=int, default=300)
     ap.add_argument("--warmup", type=int, default=10)
     ap.add_argument("--threads", type=int, nargs="*", default=[1, 4])
-    ap.add_argument("--modes", nargs="*", default=["rules", "onnx"],
-                    choices=["rules", "onnx", "torch"])
+    ap.add_argument("--modes", nargs="*", default=["rules", "lite", "base"],
+                    choices=["rules", "lite", "base", "onnx", "torch"])
     ap.add_argument("--root", default=".")
     ap.add_argument("--json-out", default=None)
     ap.add_argument("--child", default=None,
@@ -125,10 +126,15 @@ def main():
         mode, th = args.child.split(":")
         th = int(th)
         t0 = time.perf_counter()
-        rn = RUNorm(root=args.root, ml=(mode != "rules"),
-                    onnx=(mode == "onnx"), threads=th)
+        if mode == "rules":
+            rn = RUNorm(root=args.root, ml=False, threads=th)
+        elif mode == "lite":
+            rn = RUNorm(root=args.root, ml=True, model="lite", threads=th)
+        else:
+            rn = RUNorm(root=args.root, ml=True, model="base",
+                        onnx=(mode in ("base", "onnx")), threads=th)
         cold = time.perf_counter() - t0
-        name = mode if mode == "rules" else f"{mode}, {th} поток(а)"
+        name = mode if mode in ("rules", "lite") else f"{mode}, {th} поток(а)"
         print("__JSON__" + json.dumps(report(name, bench(rn, lines, args.warmup),
                                              cold), ensure_ascii=False))
         return
@@ -139,7 +145,7 @@ def main():
 
     out = []
     for mode in args.modes:
-        for th in ([1] if mode == "rules" else args.threads):
+        for th in ([1] if mode in ("rules", "lite") else args.threads):
             cmd = [sys.executable, str(Path(__file__).resolve()),
                    "--child", f"{mode}:{th}",
                    "--corpus", args.corpus, "--limit", str(args.limit),
